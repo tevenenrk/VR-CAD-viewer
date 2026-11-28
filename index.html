@@ -6,7 +6,7 @@
 <title>CAD VR Viewer</title>
 <link rel="icon" href="data:,">
 <!--
-  CAD VR Viewer v0.3 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
+  CAD VR Viewer v0.4 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
   i w goglach Meta Quest (VR lub AR/passthrough). Jeden plik, bez instalacji.
   Wersje bibliotek są ustawione w importmap poniżej.
 -->
@@ -55,6 +55,7 @@
   input[type=range] { width: 100%; }
   input[type=text], input[type=password], textarea { font: inherit; color: var(--fg); background: #15181d; border: 1px solid var(--line); border-radius: 8px; padding: 8px; width: 100%; }
   textarea { min-height: 70px; resize: vertical; }
+  #zdjBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #16222a; border: 1px solid #1f5d73; display: none; }
   #noteBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #26241a; border: 1px solid #6b5a1a; display: none; }
   #cloudFiles { margin-top: 6px; font-size: 13px; max-height: 260px; overflow: auto; }
   #cloudFiles .f { padding: 5px 4px; border-bottom: 1px solid #2a2e35; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
@@ -67,11 +68,13 @@
 </head>
 <body>
 <div id="panel">
-  <h1>CAD VR Viewer <span>v0.3</span></h1>
+  <h1>CAD VR Viewer <span>v0.4</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
     <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
     <label class="btn" for="fileAdd" title="Dokłada plik do tego, co już jest wczytane">Dodaj plik</label>
+    <label class="btn" for="zdjFile" title="Zdjęcie albo szkic (JPG / PNG) jako płytka w przestrzeni">Wstaw zdjęcie</label>
+    <input type="file" id="zdjFile" hidden multiple accept="image/*">
     <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
     <select id="quality" title="Dokładność siatki">
       <option value="niska">Siatka: niska (szybko)</option>
@@ -110,6 +113,17 @@
       <button id="partUngroup">Rozgrupuj</button>
     </div>
   </div>
+  <div id="zdjBox">
+    <div id="zdjText" style="margin-bottom:6px"></div>
+    <div class="row">
+      <button id="zdjPin">Przypnij</button>
+      <button id="zdjTlo">Usuń białe tło</button>
+      <button id="zdjPrzezr">Przezroczystość</button>
+      <button id="zdjUsun">Usuń zdjęcie</button>
+    </div>
+    <label class="small">Próg tła <input type="range" id="zdjProg" min="50" max="99" value="82"></label>
+    <label class="small">Wielkość <input type="range" id="zdjSkala" min="10" max="400" value="100"></label>
+  </div>
   <div id="noteBox">
     <div id="noteTitle" style="margin-bottom:6px"></div>
     <textarea id="noteText" placeholder="Treść komentarza…"></textarea>
@@ -143,6 +157,7 @@
       <input type="file" id="bgFile" hidden accept="image/*">
     </div>
     <div class="small" id="bgInfo"></div>
+    <label class="row"><input type="checkbox" id="holoBox"> Tryb hologramu (części świecą, projektor pod modelem)</label>
     <p class="small" style="margin-bottom:2px">Rozstrzelenie modelu (części odsuwają się od środka):</p>
     <input type="range" id="explode" min="0" max="200" value="0" step="5">
   </details>
@@ -209,7 +224,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
-import { rysujIkone } from './ikony.js';
+import { rysujIkone, tloPanelu, tloPrzycisku } from './ikony.js';
+import { dodajRamke, ustawRysowanieRamki, utworzKropke, ustawKropke, WYGLAD } from './panele3d.js';
 import { TLA, TLA_NET, generujTlo, urlPliku, urlNet } from './tla.js';
 
 // ============================================================================
@@ -332,6 +348,15 @@ const CONFIG = {
   HIGHLIGHT_RGB: 0xff7a00,     // wskazana / wybrana część
   HIGHLIGHT_INTENSITY: 0.55,
   GRAB_RGB: 0x1aa3ff,          // część w zasięgu chwytu / trzymana
+  // Zdjęcia i szkice w przestrzeni (z Google Drive albo z dysku)
+  ZDJECIE_SZER_M: 0.4,         // szerokość nowego zdjęcia w goglach (m)
+  ZDJECIE_ODLEGLOSC_M: 0.7,    // nowe zdjęcie staje tyle przed oczami
+  ZDJECIE_MAX_PX: 4096,        // większe zdjęcia są zmniejszane (gogle nie przyjmą większej tekstury)
+  ZDJECIE_PROG_TLA: 0.82,      // usuwanie białego tła: jasność, od której piksel znika (0–1)
+  ZDJECIE_PRZEZROCZYSTOSCI: [1, 0.7, 0.4],   // półprzezroczystość do wyboru (1 = pełne)
+  HOLO_KOLOR: 0x2fd0ff,        // tryb hologramu: kolor poświaty części
+  HOLO_ZABARWIENIE: 0.2,       // ile koloru części zostaje w hologramie (0 = sam niebieski)
+  HOLO_PROJEKTOR: true,        // pod modelem urządzenie wyświetlające hologram (stożek światła)
   BG_DESKTOP: 0x1d2026,
   BG_VR: 0x2b2f36,
   TLO_DOMYSLNE: 'szary',       // tło na start (lista w tla.js; potem zapamiętany wybór)
@@ -358,7 +383,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -761,19 +786,33 @@ function makeGeometry(m) {
 
 // Przekrój: płaszczyzna cięcia wspólna dla wszystkich części. Tylne ściany (widoczne tylko po przecięciu bryły)
 // są malowane płaskim kolorem przekroju — wygląda jak zamknięty przekrój, bez dodatkowego rysowania.
-const SECTION_UNI = { uSectionOn: { value: false }, uCapColor: { value: new THREE.Color(CONFIG.SECTION_CAP_RGB) }, uCapMix: { value: CONFIG.SECTION_CAP_MIX } };
+const SECTION_UNI = { uSectionOn: { value: false }, uCapColor: { value: new THREE.Color(CONFIG.SECTION_CAP_RGB) }, uCapMix: { value: CONFIG.SECTION_CAP_MIX },
+                      uHolo: { value: false }, uHoloKolor: { value: new THREE.Color(CONFIG.HOLO_KOLOR) }, uHoloMix: { value: CONFIG.HOLO_ZABARWIENIE }, uCzas: { value: 0 } };
 const section = { on: false, local: new THREE.Plane(new THREE.Vector3(1, 0, 0), 0), world: new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e9), axis: 'X', vis: null };
 const SECTION_PLANES = [section.world];
 
 function sectionShader(sh) {
-  if (this && this.userData && this.userData.bezPrzekroju) return;   // część wyłączona z przekroju: zwykły materiał
+  const bez = !!(this && this.userData && this.userData.bezPrzekroju);   // część wyłączona z przekroju: bez zamalowania przekroju
   sh.uniforms.uSectionOn = SECTION_UNI.uSectionOn;
   sh.uniforms.uCapColor = SECTION_UNI.uCapColor;
   sh.uniforms.uCapMix = SECTION_UNI.uCapMix;
+  for (const k of ['uHolo', 'uHoloKolor', 'uHoloMix', 'uCzas']) sh.uniforms[k] = SECTION_UNI[k];
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vHoloPos;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvHoloPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform bool uSectionOn;\nuniform vec3 uCapColor;\nuniform float uCapMix;')
+    .replace('#include <common>', '#include <common>\nuniform bool uSectionOn;\nuniform vec3 uCapColor;\nuniform float uCapMix;\n' +
+             'uniform bool uHolo;\nuniform vec3 uHoloKolor;\nuniform float uHoloMix;\nuniform float uCzas;\nvarying vec3 vHoloPos;')
     .replace('#include <tonemapping_fragment>',
-      'if (uSectionOn && !gl_FrontFacing) gl_FragColor = vec4(mix(diffuseColor.rgb, uCapColor, uCapMix) * 0.9 + totalEmissiveRadiance, 1.0);\n#include <tonemapping_fragment>');
+      (bez ? '' : 'if (uSectionOn && !gl_FrontFacing) gl_FragColor = vec4(mix(diffuseColor.rgb, uCapColor, uCapMix) * 0.9 + totalEmissiveRadiance, 1.0);\n') +
+      // hologram: poświata na krawędziach (fresnel), linie skanowania, przesuwający się jasny pas
+      'if (uHolo) {\n' +
+      '  float fr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.0);\n' +
+      '  float skan = 0.5 + 0.5 * sin(vHoloPos.y * 320.0 - uCzas * 3.0);\n' +
+      '  float pas = smoothstep(0.93, 1.0, fract(vHoloPos.y * 3.0 - uCzas * 0.3));\n' +
+      '  vec3 hk = mix(uHoloKolor, diffuseColor.rgb, uHoloMix);\n' +
+      '  gl_FragColor = vec4(hk * (0.14 + 1.3 * fr + 0.10 * skan + 0.7 * pas) + totalEmissiveRadiance, 0.28 + 0.6 * fr);\n' +
+      '}\n#include <tonemapping_fragment>');
 }
 
 function newMaterial(rgb) {
@@ -818,6 +857,7 @@ function clearModel() {
   grupyCzesci = []; S.wiele = false;
   rozstrzel.f = 0; syncRozstrzelUI();
   zamknijOkno();
+  holo.materialy.clear();
   closeNoteEditor(false);
   noteCounter = 0;
   section.on = false; SECTION_UNI.uSectionOn.value = false; section.vis = null;
@@ -887,8 +927,9 @@ function hideObjects(objs) {
 let grupyCzesci = [], licznikGrupCzesci = 0;
 const grupaCzesci = (p) => (p && p.grupa ? grupyCzesci.find((g) => g.id === p.grupa) || null : null);
 // element, który może być w grupie: część (mesh.userData.part) albo rysunek (stroke.root.userData.stroke)
-const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || null : null);
-const elementyGrupy = (id) => [...parts.filter((q) => q.grupa === id).map((q) => q.mesh), ...strokes.filter((x) => x.grupa === id).map((x) => x.root)];
+const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || mesh.userData.zdjecie || null : null);
+const elementyGrupy = (id) => [...parts.filter((q) => q.grupa === id).map((q) => q.mesh), ...strokes.filter((x) => x.grupa === id).map((x) => x.root),
+                                ...zdjecia.filter((z) => z.grupa === id).map((z) => z.root)];
 function czlonkowieGrupy(mesh) {
   const o = obiektGrupy(mesh);
   if (!o || !o.grupa) return mesh ? [mesh] : [];
@@ -901,7 +942,7 @@ function rozszerzOGrupy(meshes) {             // chwyt części z grupy = cała 
 }
 function sprzatnijGrupyCzesci() {
   for (const g of [...grupyCzesci]) {
-    const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id)];
+    const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id), ...zdjecia.filter((z) => z.grupa === g.id)];
     if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); }
   }
   odswiezGrupyWDrzewie();
@@ -1071,6 +1112,13 @@ function kopiujTrzymane(meshes) {
     pushUndo({ type: 'add', obj: k, list: strokes });
     return k;
   });
+  const zdj = meshes.filter((m) => m.userData.zdjecie).map((m) => {
+    const k = m.userData.zdjecie.kopia();
+    zdjecia.push(k);
+    pushUndo({ type: 'add', obj: k, list: zdjecia });
+    return k;
+  });
+  rys.push(...zdj);
   const zGrup = new Set(meshes.map((m) => obiektGrupy(m) && obiektGrupy(m).grupa));
   if (rys.length && czesci.length + rys.length > 1 && zGrup.size === 1 && [...zGrup][0]) {   // kopia całej grupy = nowa grupa
     const g0 = czesci.length && czesci[0].userData.part.grupa;
@@ -1202,7 +1250,8 @@ const HL = {
 
 function setEmissive(mesh, key) {
   const [hex, intensity] = key ? HL[key] : [0x000000, 1];
-  for (const m of mats(mesh)) { m.emissive.setHex(hex); m.emissiveIntensity = intensity; }
+  if (mesh.userData.zdjecie) { mesh.userData.zdjecie.podswietl(key ? hex : null); return; }   // zdjęcie: świeci ramka
+  for (const m of mats(mesh)) { if (!m.emissive) continue; m.emissive.setHex(hex); m.emissiveIntensity = intensity; }
 }
 
 // Raz na klatkę: zbiera, co ma być podświetlone, i zmienia tylko różnice
@@ -1310,9 +1359,28 @@ function wZasiegu(center) {
   if (S.grabMode === 'czesc') {
     const cz = partsInSphere(center, CONFIG.PART_GRAB_RADIUS, true), dCz = partsInSphere.odl;
     const rs = rysunkiWSferze(center, CONFIG.PART_GRAB_RADIUS, true);
-    return rozszerzOGrupy(rs.lista.length && rs.odl < dCz ? rs.lista : cz);
+    const zd = zdjeciaWSferze(center, CONFIG.PART_GRAB_RADIUS, true);
+    const kand = [[cz, cz.length ? dCz : Infinity], [rs.lista, rs.odl], [zd.lista, zd.odl]].sort((a, b) => a[1] - b[1]);
+    return rozszerzOGrupy(kand[0][0].length ? kand[0][0] : []);
   }
-  return rozszerzOGrupy([...partsInSphere(center, S.sphere, false), ...rysunkiWSferze(center, S.sphere, false).lista]);
+  return rozszerzOGrupy([...partsInSphere(center, S.sphere, false), ...rysunkiWSferze(center, S.sphere, false).lista,
+                         ...zdjeciaWSferze(center, S.sphere, false).lista]);
+}
+
+// Zdjęcia w zasięgu (nieprzypięte, widoczne): odległość od prostokąta zdjęcia
+function zdjeciaWSferze(center, radius, single) {
+  const out = [];
+  let best = null, bestD = Infinity;
+  for (const z of zdjecia) {
+    if (z.przypiete || !isVisibleDeep(z.root)) continue;
+    z.root.updateMatrixWorld();
+    const lp = z.root.worldToLocal(center.clone());
+    const najbl = new THREE.Vector3(clamp(lp.x, -0.5, 0.5), clamp(lp.y, -0.5, 0.5), 0);
+    const d = z.root.localToWorld(najbl).distanceTo(center);
+    if (d > radius) continue;
+    if (single) { if (d < bestD) { bestD = d; best = z.root; } } else out.push(z.root);
+  }
+  return { lista: single ? (best ? [best] : []) : out, odl: bestD };
 }
 
 function isInside(mesh, localPoint) {
@@ -1929,9 +1997,9 @@ function cofnijWpis(u) {
     if (i >= 0) u.list.splice(i, 1);
     u.obj.dispose();
     if (u.obj instanceof Stroke && u.obj.grupa) sprzatnijGrupyCzesci();
-    say(u.obj instanceof Stroke ? 'Cofnięto rysunek' : u.obj instanceof Note ? 'Cofnięto komentarz' : 'Cofnięto pomiar');
+    say(u.obj instanceof Stroke ? 'Cofnięto rysunek' : u.obj instanceof Note ? 'Cofnięto komentarz' : u.obj instanceof Zdjecie ? 'Cofnięto zdjęcie' : 'Cofnięto pomiar');
   } else if (u.type === 'remove') {
-    u.objs.forEach((o) => { annoRoot.add(o.root); u.list.push(o); });
+    u.objs.forEach((o) => { (o.rodzic || annoRoot).add(o.root); u.list.push(o); });
     if (u.objs.some((o) => o instanceof Stroke && o.grupa)) sprzatnijGrupyCzesci();
     say('Cofnięto usunięcie');
   } else if (u.type === 'move') {
@@ -1959,6 +2027,9 @@ function cofnijWpis(u) {
     removeCopies(u.meshes);
     sprzatnijGrupyCzesci();
     say('Cofnięto ' + (u.opis || 'kopię'));
+  } else if (u.type === 'zdjecie') {             // zmiana ustawień zdjęcia (przypięcie, tło, przezroczystość, próg)
+    u.obj.ustaw(u.prev);
+    say('Cofnięto zmianę zdjęcia');
   } else if (u.type === 'przekroj') {
     u.items.forEach(({ mesh, prev }) => ustawBezPrzekroju([mesh], prev, true));
     say('Cofnięto wyłączenie z przekroju');
@@ -1996,6 +2067,7 @@ function setupPalette() {
   pal.mesh.name = 'Panel narzędzi';
   pal.mesh.visible = false;
   pal.mesh.renderOrder = 10;
+  pal.ramka = dodajRamke(THREE, pal.mesh, w, h);
   scene.add(pal.mesh);
   layoutPalette();
 }
@@ -2042,7 +2114,8 @@ function layoutPalette() {
     const T = (id) => ({ id: 'tool:' + id, text: TOOLS[id], icon: id, active: S.tool === id });
     card(112, 318, 'Narzędzie — spust');
     row(152, 124, [T('wskaz'), T('rysuj'), T('belka'), T('gumka'), T('miarka')], IN0, IN1);
-    row(290, 124, [T('kolor'), T('komentarz'), T('przekroj'), { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' }], IN0, IN1);
+    row(290, 124, [T('kolor'), T('komentarz'), T('przekroj'), { id: 'tryb:szkicownik', text: 'Szkicownik', icon: 'szkicownik', flex: 1.15 },
+                   { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' }], IN0, IN1);
     card(444, 246, 'Chwytanie — grip (części, grupy i rysunki)');
     row(484, 100, [{ id: 'grab:czesc', text: GRABS.czesc, icon: 'czesc', active: S.grabMode === 'czesc' },
                    { id: 'grab:grupa', text: 'Sfera ' + fmtLen(S.sphere), icon: 'grupa', active: S.grabMode === 'grupa', flex: 1.2 },
@@ -2082,19 +2155,20 @@ function layoutPalette() {
                                         active: tlo.id === 'net:' + t.id, x: P, y: 222 + k * 84, w: W - 2 * P, h: 74 }));
     row(1036, 88, [{ id: 'widok:glowne', text: 'Wróć', icon: 'wroc' }]);
   } else if (pal.page === 'widok') {
-    card(112, 636, 'Tło dookoła (w goglach VR i na ekranie)' + (tlo.laduje ? ' — ładuję…' : ''));
+    card(112, 608, 'Tło dookoła (w goglach VR i na ekranie)' + (tlo.laduje ? ' — ładuję…' : ''));
     const kafle = [...TLA.map((t) => ({ id: 'tlo:' + t.id, kind: 'thumb', text: t.nazwa, img: tlo.mini.get(t.id) || null, kolor: t.typ === 'kolor' ? '#2b2f36' : null,
                                         active: tlo.id === t.id })),
                    { id: 'widok:net', kind: 'thumb', text: 'Z internetu ▸', icon: 'chmura', active: tlo.id.startsWith('net:') }];
-    for (let r = 0; r < 3; r++) row(150 + r * 162, 150, kafle.slice(r * 3, r * 3 + 3), IN0, IN1);
-    row(636, 96, [{ id: 'tlodrive', text: tlo.id === 'wlasne' ? 'Własne: ' + (tlo.nazwa || 'zdjęcie') : 'Własne zdjęcie (Drive)', icon: 'plik', active: tlo.id === 'wlasne', flex: 1.6 },
+    for (let r = 0; r < 4; r++) row(150 + r * 116, 106, kafle.slice(r * 3, r * 3 + 3).concat(Array(Math.max(0, 3 - kafle.slice(r * 3, r * 3 + 3).length)).fill({ id: 'noop', kind: 'info', text: '' })), IN0, IN1);
+    row(614, 92, [{ id: 'tlodrive', text: tlo.id === 'wlasne' ? 'Własne: ' + (tlo.nazwa || 'zdjęcie') : 'Własne zdjęcie (Drive)', icon: 'plik', active: tlo.id === 'wlasne', flex: 1.6 },
                   { id: 'tloobrot', text: 'Obróć tło 45°', icon: 'obrot', disabled: tlo.id === 'szary' }], IN0, IN1);
-    card(762, 168, 'Rozstrzelenie modelu');
-    row(800, 96, [{ id: 'roz:-', text: '', icon: 'minus', disabled: rozstrzel.f <= 0, flex: 0.6 }, { id: 'rozinfo', kind: 'info', text: rozstrzelTekst(), align: 'center', flex: 2 },
-                  { id: 'roz:+', text: '', icon: 'plus', disabled: rozstrzel.f >= CONFIG.ROZSTRZEL_MAX, flex: 0.6 },
-                  { id: 'roz:0', text: 'Złóż', icon: 'reset', disabled: rozstrzel.f <= 0, flex: 1 }], IN0, IN1);
-    card(944, 168, 'Porządki');
-    row(982, 96, [{ id: 'clear:strokes', text: 'Usuń rysunki', icon: 'usun' }, { id: 'clear:measures', text: 'Usuń miary', icon: 'usun' },
+    card(734, 168, 'Rozstrzelenie i hologram');
+    row(772, 96, [{ id: 'roz:-', text: '', icon: 'minus', disabled: rozstrzel.f <= 0, flex: 0.55 }, { id: 'rozinfo', kind: 'info', text: rozstrzelTekst(), align: 'center', flex: 1.7 },
+                  { id: 'roz:+', text: '', icon: 'plus', disabled: rozstrzel.f >= CONFIG.ROZSTRZEL_MAX, flex: 0.55 },
+                  { id: 'roz:0', text: 'Złóż', icon: 'reset', disabled: rozstrzel.f <= 0, flex: 0.9 },
+                  { id: 'holo', text: 'Hologram', icon: 'hologram', active: holo.wl, flex: 1.2 }], IN0, IN1);
+    card(916, 168, 'Porządki');
+    row(954, 96, [{ id: 'clear:strokes', text: 'Usuń rysunki', icon: 'usun' }, { id: 'clear:measures', text: 'Usuń miary', icon: 'usun' },
                   { id: 'clear:notes', text: 'Usuń komentarze', icon: 'usun' }], IN0, IN1);
   } else if (pal.page === 'drzewo') {
     if (!treeRows.length) info(130, 'Brak modelu — otwórz plik w zakładce Menu.');
@@ -2139,6 +2213,7 @@ function layoutPalette() {
   } else if (pal.page === 'menu' && pal.menuView === 'glowne') {
     card(112, 250, 'Plik' + (pliki.length > 1 ? ` — złożenie z ${pliki.length} plików` : ''));
     row(152, 98, [{ id: 'menu:drive', text: 'Google Drive', icon: 'chmura' }, { id: 'menu:recent', text: 'Ostatnie', icon: 'plik' },
+                  { id: 'menu:zdjecie', text: 'Zdjęcie / szkic', icon: 'zdjecie', disabled: !drive.connected },
                   { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 }], IN0, IN1);
     row(262, 86, [{ id: 'otw:zastap', text: 'Otwórz: zastąp', active: !pal.dodawanie }, { id: 'otw:dodaj', text: 'Otwórz: dodaj', active: !!pal.dodawanie },
                   { id: 'zapis:pobierz', text: 'Zapisz STEP', icon: 'zapisz', disabled: !parts.length },
@@ -2158,7 +2233,7 @@ function layoutPalette() {
     info(956, 'Dyktowanie: ' + voice.statusText(), 44, 'left', '#9aa0a6');
     row(1032, 100, [{ id: 'tryb:szkicownik', text: 'Szkicownik brył  ▸', icon: 'szkicownik' }]);
   } else if (pal.page === 'menu' && pal.menuView === 'drive') {
-    if (browser.tryb === 'obraz') info(1000, 'Wybierz zdjęcie 360° (JPG / PNG, panorama 2:1) — stanie się tłem', 34, 'left', '#ffb15c');
+    if (browser.tryb === 'obraz') info(1000, browser.cel === 'zdjecie' ? 'Wybierz zdjęcie albo szkic (JPG / PNG) — stanie przed Tobą' : 'Wybierz zdjęcie 360° (JPG / PNG, panorama 2:1) — stanie się tłem', 34, 'left', '#ffb15c');
     if (!drive.connected) {
       info(116, 'Google Drive nie jest połączony.', 48, 'left', '#ffd27a');
       info(170, 'Połącz na ekranie 2D: panel → Chmura → Połącz,', 48);
@@ -2180,7 +2255,7 @@ function layoutPalette() {
         const text = kind === 'folder' ? '▸ ' + it.name : kind === 'native' ? it.name + '  — SolidWorks: zapisz jako STEP' : `${it.name}   ${fmtMB(it.size)}`;
         B.push({ kind: 'item', id: 'drvi:' + i, text, disabled: kind === 'native', x: P, y: 268 + k * 82, w: W - 2 * P, h: 74 });
       }
-      listNav(1036, 'listScroll', items.length, PAL.LIST_ROWS, [{ id: 'menu:back', text: browser.tryb === 'obraz' ? '◀ Widok' : '◀ Menu', flex: 1.2 }]);
+      listNav(1036, 'listScroll', items.length, PAL.LIST_ROWS, [{ id: 'menu:back', text: browser.tryb === 'obraz' && browser.cel !== 'zdjecie' ? '◀ Widok' : '◀ Menu', flex: 1.2 }]);
     }
   } else if (pal.page === 'menu' && pal.menuView === 'ostatnie') {
     info(116, 'Ostatnio otwierane (zapisane w pamięci gogli):', 48);
@@ -2241,8 +2316,10 @@ function rysujPrzyciski(ctx, buttons, hover) {
     const text = b.text == null ? '' : String(b.text);
     const hov = hover === b.id && !b.disabled;
     if (b.kind === 'card') {                     // ramka grupy przycisków z tytułem
-      ctx.fillStyle = '#1e2228'; rr(b.x, b.y, b.w, b.h, 26); ctx.fill();
-      ctx.lineWidth = 3; ctx.strokeStyle = '#30353d'; ctx.stroke();
+      const gk = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); gk.addColorStop(0, 'rgba(30,40,52,0.85)'); gk.addColorStop(1, 'rgba(18,23,30,0.85)');
+      ctx.fillStyle = gk; rr(b.x, b.y, b.w, b.h, 22); ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(47,208,255,0.22)'; ctx.stroke();
+      ctx.fillStyle = '#2fd0ff'; ctx.fillRect(b.x + 10, b.y + 10, 4, 24);
       ctx.textAlign = 'left'; ctx.fillStyle = '#9aa0a6'; fitFont(ctx, text, b.w - 44, 28, 600);
       ctx.fillText(text, b.x + 22, b.y + 22);
       continue;
@@ -2302,9 +2379,7 @@ function rysujPrzyciski(ctx, buttons, hover) {
       ctx.fillText(text, b.x + 18, b.y + b.h / 2 + 1, b.w - 36);
       continue;
     }
-    ctx.fillStyle = b.active ? '#ff8a1f' : (hov ? '#3b424d' : (b.tab ? '#23272e' : '#2c3139'));
-    rr(b.x, b.y, b.w, b.h, 20); ctx.fill();
-    ctx.lineWidth = hov ? 6 : 3; ctx.strokeStyle = hov ? '#ffffff' : '#3a3f47'; ctx.stroke();
+    tloPrzycisku(ctx, b, { aktywny: !!b.active, nad: !!hov, zakladka: !!b.tab, wylaczony: !!b.disabled });
     ctx.fillStyle = b.disabled ? '#6b7079' : (b.active ? '#111111' : '#e8eaed'); ctx.textAlign = 'center';
     const kol = ctx.fillStyle;
     if (b.icon && !text) {                       // sama ikona
@@ -2335,8 +2410,7 @@ function rysujPrzyciski(ctx, buttons, hover) {
 function drawPalette() {
   const ctx = pal.ctx, W = PAL.W, H = PAL.H, P = PAL.PAD;
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = 'rgba(24,27,33,0.95)'; ctx.beginPath(); ctx.roundRect(4, 4, W - 8, H - 8, 36); ctx.fill();
-  ctx.lineWidth = 4; ctx.strokeStyle = '#3a3f47'; ctx.stroke();
+  tloPanelu(ctx, W, H);
   rysujPrzyciski(ctx, pal.buttons, pal.hover);
   const foot = footerText();
   ctx.textAlign = 'center'; ctx.fillStyle = pal.msg ? '#ffd27a' : '#9aa0a6';
@@ -2366,9 +2440,10 @@ function paletteAction(id) {
   else if (k === 'tlo') ustawTlo(v);
   else if (k === 'tlonet') ustawTlo('net:' + v);
   else if (k === 'tloobrot') obrocTlo();
+  else if (k === 'holo') ustawHologram(!holo.wl);
   else if (k === 'tlodrive') {
     if (!drive.connected) { say('Połącz Google Drive na ekranie 2D (panel → Chmura)'); return; }
-    browser.tryb = 'obraz'; pal.page = 'menu'; pal.menuView = 'drive'; pal.listScroll = 0; browserList();
+    browser.tryb = 'obraz'; browser.cel = 'tlo'; pal.page = 'menu'; pal.menuView = 'drive'; pal.listScroll = 0; browserList();
   }
   else if (k === 'roz') { if (v === '0') ustawRozstrzelenie(0); else ustawRozstrzelenie(rozstrzel.f + (v === '+' ? 1 : -1) * CONFIG.ROZSTRZEL_KROK); say(rozstrzelTekst()); }
   else if (k === 'grab') { S.grabMode = v; say('Chwytanie: ' + GRABS[v]); }
@@ -2418,13 +2493,14 @@ function paletteAction(id) {
     pal[key] = Math.max(0, pal[key] + (dir === '+' ? step : -step));
   }
   else if (k === 'menu') {
-    if (v === 'back') { if (browser.tryb === 'obraz') { browser.tryb = 'cad'; browser.items = []; pal.page = 'widok'; } pal.menuView = 'glowne'; }
+    if (v === 'back') { if (browser.tryb === 'obraz') { browser.tryb = 'cad'; browser.items = []; if (browser.cel !== 'zdjecie') pal.page = 'widok'; } browser.cel = ''; pal.menuView = 'glowne'; }
     else if (v === 'drive') {
       const zmiana = browser.tryb !== 'cad';
       browser.tryb = 'cad'; pal.menuView = 'drive'; pal.listScroll = 0;
       if (drive.connected && (zmiana || !browser.items.length) && !browser.loading) browserList();
     }
     else if (v === 'recent') { pal.menuView = 'ostatnie'; pal.listScroll = 0; refreshRecent(); }
+    else if (v === 'zdjecie') { browser.tryb = 'obraz'; browser.cel = 'zdjecie'; pal.menuView = 'drive'; pal.listScroll = 0; browserList(); }
     else if (v === 'reload') reloadCurrent();
   }
   else if (k === 'up') { ui.upAxis.value = v; applyUpAxis(); say('Góra: ' + v); }
@@ -2534,10 +2610,12 @@ function setupControllers() {
     cursor.renderOrder = grabSphere.renderOrder = 5;
     tip.add(cursor, grabSphere);
     c.add(ray, tip);
+    const kropka = utworzKropke(THREE);
+    scene.add(kropka);
     c.userData = {
       inputSource: null, handed: 'none', ray, tip, cursor, grabSphere,
       selecting: false, squeezing: false, trigPrev: false, gripPrev: false, prev: {},
-      held: null, uiHover: null, uiConsumed: false, activeTool: null, rayHit: null,
+      held: null, uiHover: null, uiConsumed: false, activeTool: null, rayHit: null, kropka, uiPunkt: null, uiPanel: null,
       stroke: null, smooth: new THREE.Vector3(), measure: null, grabHover: [], noteHit: null, noteDrag: null, gestureDone: false,
     };
     c.addEventListener('connected', (e) => {
@@ -2580,7 +2658,7 @@ function setupControllers() {
   renderer.xr.addEventListener('sessionend', () => {
     xrMode = null;
     if (pal.page === 'klawiatura') pal.page = pal.returnPage || 'narzedzia';
-    for (const c of controllers) { endHold(c); toolEnd(c); }
+    for (const c of controllers) { endHold(c); toolEnd(c); c.userData.kropka.visible = false; }
     releaseAll();
     toast.sprite.visible = false;
     label.sprite.visible = false;
@@ -2625,7 +2703,7 @@ function buttonPressedEdge(c, index) {
 // CHWYTANIE: część / grupa w sferze / cały model; dwie ręce = obrót + skala
 // ============================================================================
 function grabTargetFor(c) {
-  if (S.grabMode !== 'model' && cadRoot) {
+  if (S.grabMode !== 'model' && (cadRoot || zdjecia.length)) {
     const meshes = wZasiegu(tipWorld(c, new THREE.Vector3()));
     if (meshes.length) return { kind: 'parts', meshes, zSfery: S.grabMode === 'grupa', undo: meshes.map((m) => ({ obj: m, prev: localMatrix(m) })) };
   }
@@ -2637,7 +2715,7 @@ function snapshot(target) {
 }
 
 function beginHold(c) {
-  if (!cadRoot) return;
+  if (!cadRoot && !zdjecia.length) return;       // bez modelu da się chwytać tylko zdjęcia
   const other = controllers.find((o) => o !== c && o.userData.held);
   if (other) {                                // druga ręka dołącza: obrót + skala tego, co trzyma pierwsza
     const target = other.userData.held;
@@ -2650,6 +2728,7 @@ function beginHold(c) {
     return;
   }
   const target = grabTargetFor(c);
+  if (target.kind === 'model' && !cadRoot) return;
   snapshot(target);
   target.c0inv = c.matrixWorld.clone().invert();
   c.userData.held = target;
@@ -2729,6 +2808,7 @@ function toolStart(c) {
   const u = c.userData;
   u.activeTool = S.tool;
   if (u.activeTool === 'belka') { zacznijBelke(c); return; }
+  if (u.activeTool === 'wskaz' && u.zdjHit) { otworzOkno(u.zdjHit.object, u.zdjHit.point); return; }   // zdjęcie: przypnij, tło, krycie, usuń
   if (!cadRoot) return;
   if (u.activeTool === 'rysuj') {
     u.stroke = new Stroke(CONFIG.COLORS[S.colorIdx]);
@@ -2924,27 +3004,31 @@ function handleXRInput(dt) {
     u.uiHover = null;
     u.rayHit = null;
     u.noteHit = null;
+    u.uiPunkt = null; u.uiPanel = null;
     let rayLen = CONFIG.RAY_LENGTH;
     if (pal.mesh.visible && pal.mesh.parent !== c) {
       raycaster.setFromXRController(c);
       raycaster.firstHitOnly = false;
       const hit = raycaster.intersectObject(pal.mesh, false)[0];
-      if (hit) { u.uiHover = paletteButtonAt(hit.uv); rayLen = hit.distance; }
+      if (hit) { u.uiHover = paletteButtonAt(hit.uv); rayLen = hit.distance; u.uiPunkt = hit.point; u.uiPanel = pal.mesh; }
     }
     if (okno.mesh.visible) {                     // okienko przy części: wygrywa, gdy jest bliżej niż panel
       raycaster.setFromXRController(c);
       raycaster.firstHitOnly = false;
       const hit = raycaster.intersectObject(okno.mesh, false)[0];
-      if (hit && (!u.uiHover || hit.distance < rayLen)) { u.uiHover = oknoButtonAt(hit.uv) || 'okno:tlo'; rayLen = hit.distance; }
+      if (hit && (!u.uiPanel || hit.distance < rayLen)) { u.uiHover = oknoButtonAt(hit.uv) || 'okno:tlo'; rayLen = hit.distance; u.uiPunkt = hit.point; u.uiPanel = okno.mesh; }
     }
     if (!u.uiHover && !u.uiConsumed && (u.activeTool || S.tool) === 'komentarz' && !u.noteDrag) {
       raycaster.setFromXRController(c);
       u.noteHit = rayNotes();
       if (u.noteHit) rayLen = u.noteHit.distance;
     }
+    u.zdjHit = null;
     if (!u.uiHover && !u.uiConsumed && !u.noteHit && usesRay(u.activeTool || S.tool)) {
       raycaster.setFromXRController(c);
+      if ((u.activeTool || S.tool) === 'wskaz') { u.zdjHit = trafZdjecie(raycaster); if (u.zdjHit) rayLen = u.zdjHit.distance; }
       u.rayHit = pickRay();
+      if (u.zdjHit && u.rayHit) { if (u.rayHit.distance > u.zdjHit.distance) u.rayHit = null; else u.zdjHit = null; }
       if (u.rayHit) {
         rayLen = u.rayHit.distance;
         if ((u.activeTool || S.tool) === 'kolor') frameHL.point.add(u.rayHit.object);
@@ -2954,6 +3038,8 @@ function handleXRInput(dt) {
     if (!u.uiHover && (S.tool === 'rysuj' || S.tool === 'gumka' || S.tool === 'belka')) rayLen = CONFIG.DRAW_TIP_OFFSET;
     if (S.tool === 'belka' && main && !u.belka && !u.uiHover && cadRoot) showLabelAt(belkaTekst(), tipWorld(c, new THREE.Vector3()));
     u.ray.scale.z = rayLen;
+    ustawKropke(u.kropka, u.uiPunkt, u.uiPanel, THREE);           // kropka tam, gdzie celujesz w panel
+    u.ray.material.color.setHex(u.uiPanel ? WYGLAD.PROMIEN_NAD_PANELEM : 0xffffff);
 
     // Spust: klik w panel albo narzędzie
     const trig = u.selecting;
@@ -3427,6 +3513,7 @@ function browserOpenItem(i) {
   if (!it) return;
   if (it.folder) { browser.stack.push({ id: it.id, name: it.name }); browserList(); }
   else if (it.native) say('Plik SolidWorks — zapisz go jako STEP (Plik → Zapisz jako → STEP AP214)');
+  else if (browser.tryb === 'obraz' && browser.cel === 'zdjecie') zdjecieZDrive(it);
   else if (browser.tryb === 'obraz') tloZDrive(it);
   else openFromDrive(it);
 }
@@ -3666,6 +3753,15 @@ function setupUI() {
   ui.bgFile.addEventListener('change', () => { const f = ui.bgFile.files[0]; ui.bgFile.value = ''; if (f) ustawTlo('wlasne', { blob: f, nazwa: f.name }); else syncTloUI(); });
   ui.bgRotate.addEventListener('click', obrocTlo);
   ui.explode.addEventListener('input', () => ustawRozstrzelenie(Number(ui.explode.value) / 100));
+  ui.holoBox.addEventListener('change', () => ustawHologram(ui.holoBox.checked));
+  // Zdjęcia
+  ui.zdjFile.addEventListener('change', async () => { const f = [...ui.zdjFile.files]; ui.zdjFile.value = ''; for (const x of f) await wstawZdjecie(x, x.name); });
+  ui.zdjPin.addEventListener('click', () => { if (zdjeciePC) akcjaZdjecia(zdjeciePC, 'pin'); });
+  ui.zdjTlo.addEventListener('click', () => { if (zdjeciePC) akcjaZdjecia(zdjeciePC, 'tlo'); });
+  ui.zdjPrzezr.addEventListener('click', () => { if (zdjeciePC) akcjaZdjecia(zdjeciePC, 'przezr'); });
+  ui.zdjUsun.addEventListener('click', () => { if (zdjeciePC) akcjaZdjecia(zdjeciePC, 'usun'); });
+  ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
+  ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
   ui.shotsDownload.addEventListener('click', () => {
     [...ui.shots.querySelectorAll('a[download]')].forEach((a, i) => setTimeout(() => a.click(), i * 400));
@@ -3768,6 +3864,9 @@ function setupUI() {
     raycaster.setFromCamera(ndc, camera);
     const nh = rayNotes();
     const hit = pickRay();
+    const zh = trafZdjecie(raycaster);
+    if (zh && (!hit || zh.distance < hit.distance) && (!nh || zh.distance < nh.distance)) { pokazZdjeciePC(zh.object.userData.zdjecie); return; }
+    if (zdjeciePC) pokazZdjeciePC(null);
     if (nh && (!hit || nh.distance < hit.distance)) { openNoteEditor(nh.note, false); return; }
     if (pcMode === 'komentarz') {
       if (!hit) { say('Kliknij w model'); return; }
@@ -3801,6 +3900,7 @@ function setupOkno() {
     new THREE.MeshBasicMaterial({ map: okno.tex, transparent: true, toneMapped: false, depthTest: false }));
   okno.mesh.name = 'Okienko części';
   okno.mesh.renderOrder = 20;
+  ustawRysowanieRamki(dodajRamke(THREE, okno.mesh, w, w * OKNO.H / OKNO.W), true, 20);
   okno.mesh.visible = false;
   scene.add(okno.mesh);
 }
@@ -3831,7 +3931,9 @@ function layoutOkno() {
     let x = x0;
     for (const it of items) { const w = avail * (it.flex || 1) / total; B.push({ kind: 'button', ...it, id: it.id ? 'okno:' + it.id : 'noop', x, y, w, h }); x += w + G; }
   };
-  const o = okno.obj, p = o.userData.part, ile = selectedMeshes.length;
+  const o = okno.obj;
+  if (o.userData.zdjecie) return layoutOknaZdjecia(B, row, W, P);
+  const p = o.userData.part, ile = selectedMeshes.length;
   const g = p && grupaCzesci(p);
   const czesci = selectedMeshes.filter((m) => m.userData.part);
   const bez = czesci.length > 0 && czesci.every((m) => m.userData.part.bezPrzekroju);
@@ -3866,7 +3968,8 @@ function oknoButtonAt(uv) {
 function odswiezOkno() {
   if (!okno.mesh.visible) return;
   const o = okno.obj;
-  if (!o || !cadRoot || !isVisibleDeep(o) || !selectedObj) { zamknijOkno(); return; }
+  const zd = o && o.userData.zdjecie;
+  if (!o || !isVisibleDeep(o) || (!zd && (!cadRoot || !selectedObj)) || (zd && !zdjecia.includes(zd))) { zamknijOkno(); return; }
   okno.hover = controllers.map((c) => c.userData.uiHover).find((h) => h && h.startsWith('okno:')) || null;
   const B = layoutOkno();
   const sig = okno.hover + '|' + JSON.stringify(B.map((b) => [b.id, b.text, b.active, b.disabled]));
@@ -3874,8 +3977,7 @@ function odswiezOkno() {
   okno.sig = sig;
   const ctx = okno.ctx;
   ctx.clearRect(0, 0, OKNO.W, OKNO.H);
-  ctx.fillStyle = 'rgba(24,27,33,0.96)'; ctx.beginPath(); ctx.roundRect(4, 4, OKNO.W - 8, OKNO.H - 8, 32); ctx.fill();
-  ctx.lineWidth = 6; ctx.strokeStyle = '#ff8a1f'; ctx.stroke();
+  tloPanelu(ctx, OKNO.W, OKNO.H);
   rysujPrzyciski(ctx, B, okno.hover);
   okno.tex.needsUpdate = true;
 }
@@ -3883,6 +3985,7 @@ function odswiezOkno() {
 function oknoAction(v) {
   const o = okno.obj;
   if (v === 'tlo') return;                       // klik w tło okienka
+  if (v.startsWith('zd:')) { if (o && o.userData.zdjecie) akcjaZdjecia(o.userData.zdjecie, v.slice(3)); return; }
   if (v === 'zamknij' || !o) { zamknijOkno(); return; }
   const ms = selectedMeshes.length ? selectedMeshes : meshesOf(o);
   if (v === 'hide') { const n = hideObjects(ms.length > 1 ? ms : [o]); zamknijOkno(); say(`Ukryto: ${n > 1 ? n + ' części' : o.name} (B – cofnij)`); }
@@ -3931,6 +4034,272 @@ function ustawRozstrzelenie(f) {
 
 function syncRozstrzelUI() { if (ui.explode) ui.explode.value = String(Math.round(rozstrzel.f * 100)); }
 
+
+
+// ============================================================================
+// ZDJĘCIA I SZKICE W PRZESTRZENI (z Google Drive albo z dysku): płytka z obrazem, którą chwytasz jak część,
+// powiększasz dwiema rękami, przypinasz (nie da się przesunąć), usuwasz białe tło, ustawiasz półprzezroczystość.
+// Zdjęcia stoją w pokoju (nie ruszają się razem z modelem).
+// ============================================================================
+let zdjecia = [], licznikZdjec = 0, zdjeciePC = null;
+
+class Zdjecie {
+  constructor(tex, nazwa, szerM, proporcja) {
+    this.tex = tex; this.nazwa = nazwa;
+    this.przypiete = false; this.bezTla = false; this.przezr = 1; this.prog = CONFIG.ZDJECIE_PROG_TLA; this.grupa = null; this.hl = null;
+    this.u = { bezTla: { value: false }, prog: { value: this.prog } };
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, alphaTest: 0.02, toneMapped: false });
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uBezTla = this.u.bezTla; sh.uniforms.uProg = this.u.prog;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform bool uBezTla;\nuniform float uProg;')
+        .replace('#include <alphatest_fragment>',
+          // białe (jasne i mało nasycone) piksele znikają — zostają same kreski szkicu
+          'if (uBezTla) { float jas = (diffuseColor.r + diffuseColor.g + diffuseColor.b) / 3.0;\n' +
+          '  float nas = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));\n' +
+          '  diffuseColor.a *= 1.0 - smoothstep(uProg - 0.08, uProg, jas) * (1.0 - smoothstep(0.10, 0.25, nas)); }\n#include <alphatest_fragment>');
+    };
+    mat.customProgramCacheKey = () => 'zdjecie';
+    this.mat = mat;
+    this.szer = szerM; this.wys = szerM / proporcja;
+    this.root = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    this.root.scale.set(this.szer, this.wys, 1);
+    this.root.name = nazwa;
+    this.root.renderOrder = 4;
+    this.root.userData.zdjecie = this;
+    // cienka ramka (widać krawędź także przy usuniętym tle)
+    this.ramka = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), new THREE.LineBasicMaterial({ color: 0x2fd0ff, transparent: true, opacity: 0.6 }));
+    this.root.add(this.ramka);
+    this.rodzic = scene;
+    scene.add(this.root);
+  }
+  stan() { return { przypiete: this.przypiete, bezTla: this.bezTla, przezr: this.przezr, prog: this.prog }; }
+  ustaw({ przypiete, bezTla, przezr, prog } = {}) {
+    if (przypiete !== undefined) this.przypiete = przypiete;
+    if (bezTla !== undefined) { this.bezTla = bezTla; this.u.bezTla.value = bezTla; }
+    if (przezr !== undefined) { this.przezr = przezr; this.mat.opacity = przezr; this.mat.depthWrite = przezr >= 1 && !this.bezTla; }
+    if (prog !== undefined) { this.prog = prog; this.u.prog.value = prog; }
+    this.podswietl(this.hl);
+    if (zdjeciePC === this) pokazZdjeciePC(this);
+  }
+  podswietl(hex) {                                 // null = zwykła ramka (pomarańczowa = przypięte)
+    this.hl = hex;
+    this.ramka.material.color.setHex(hex != null ? hex : this.przypiete ? 0xff8a1f : 0x2fd0ff);
+    this.ramka.material.opacity = hex != null ? 1 : 0.6;
+  }
+  kopia() {
+    const k = new Zdjecie(this.tex, this.nazwa + ' (kopia)', this.szer, this.szer / this.wys);
+    k.root.position.copy(this.root.position); k.root.quaternion.copy(this.root.quaternion); k.root.scale.copy(this.root.scale);
+    k.ustaw({ ...this.stan(), przypiete: false });
+    k.wspolnaTekstura = true;
+    return k;
+  }
+  distanceTo() { return Infinity; }                // gumka nie usuwa zdjęć
+  dispose() { this.root.removeFromParent(); this.mat.dispose(); if (!this.wspolnaTekstura && !zdjecia.some((z) => z.tex === this.tex)) this.tex.dispose(); }
+}
+
+// Obraz (plik / Drive) → tekstura nie większa niż ZDJECIE_MAX_PX, z proporcją boków
+async function obrazDoTekstury(blob) {
+  const img = await createImageBitmap(blob);
+  const sc = Math.min(1, CONFIG.ZDJECIE_MAX_PX / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * sc)); c.height = Math.max(1, Math.round(img.height * sc));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  img.close && img.close();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return { tex: t, proporcja: c.width / c.height };
+}
+
+// Nowe zdjęcie przed oczami (gogle) albo przed kamerą (PC), zwrócone do patrzącego
+async function wstawZdjecie(blob, nazwa = 'Zdjęcie') {
+  try {
+    const { tex, proporcja } = await obrazDoTekstury(blob);
+    const cam = viewCamera(), oko = cam.getWorldPosition(new THREE.Vector3());
+    const przod = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));
+    const xr = renderer.xr.isPresenting;
+    if (xr) { przod.y = 0; if (przod.lengthSq() < 1e-6) przod.set(0, 0, -1); przod.normalize(); }   // gogle: na wysokości oczu
+    let odl = CONFIG.ZDJECIE_ODLEGLOSC_M, szer = CONFIG.ZDJECIE_SZER_M;
+    if (!renderer.xr.isPresenting) {               // PC: przy punkcie, na który patrzy kamera, w rozsądnej wielkości
+      odl = oko.distanceTo(controls.target) * 0.8;
+      szer = odl * 0.5;
+    }
+    const z = new Zdjecie(tex, nazwa.replace(/\.[^.]+$/, '') || `Zdjęcie ${licznikZdjec + 1}`, szer, proporcja);
+    licznikZdjec++;
+    z.root.position.copy(oko).addScaledVector(przod, odl).add(new THREE.Vector3(0, renderer.xr.isPresenting ? -0.05 : 0, 0));
+    if (xr) z.root.lookAt(oko.x, z.root.position.y, oko.z); else z.root.quaternion.copy(cam.quaternion);   // PC: równolegle do ekranu
+    zdjecia.push(z);
+    pushUndo({ type: 'add', obj: z, list: zdjecia });
+    say(`Zdjęcie „${z.nazwa}”: chwyć gripem, Wskaż + spust = opcje (B – cofnij)`);
+    if (!renderer.xr.isPresenting) pokazZdjeciePC(z);
+    return z;
+  } catch (e) {
+    console.log('Zdjęcie nie wczytane:', e);
+    say('Nie udało się wczytać zdjęcia (obsługiwane: JPG, PNG, WEBP; zdjęcia HEIC z telefonu zapisz jako JPG)');
+    return null;
+  }
+}
+
+async function zdjecieZDrive(it) {
+  try {
+    say(`Pobieranie „${it.name}”…`);
+    const buf = await drive.download(it.id);
+    const z = await wstawZdjecie(new Blob([buf]), it.name);
+    if (z) { browser.tryb = 'cad'; browser.cel = ''; browser.items = []; pal.menuView = 'glowne'; }
+  } catch (e) { say('Błąd pobierania zdjęcia: ' + e.message); }
+}
+
+function trafZdjecie(rc) {
+  const lista = zdjecia.filter((z) => isVisibleDeep(z.root)).map((z) => z.root);
+  if (!lista.length) return null;
+  rc.firstHitOnly = false;
+  const h = rc.intersectObjects(lista, false)[0];
+  return h || null;
+}
+
+function akcjaZdjecia(z, v) {
+  const prev = z.stan();
+  const zmien = (u) => { pushUndo({ type: 'zdjecie', obj: z, prev }); z.ustaw(u); };
+  if (v === 'pin') { zmien({ przypiete: !z.przypiete }); say(z.przypiete ? 'Zdjęcie przypięte (grip go nie ruszy)' : 'Zdjęcie odpięte'); }
+  else if (v === 'tlo') { zmien({ bezTla: !z.bezTla }); say(z.bezTla ? 'Białe tło usunięte (próg: − / +)' : 'Tło przywrócone'); }
+  else if (v === 'przezr') { const L = CONFIG.ZDJECIE_PRZEZROCZYSTOSCI; zmien({ przezr: L[(L.indexOf(z.przezr) + 1) % L.length] }); say(`Krycie: ${Math.round(z.przezr * 100)} %`); }
+  else if (v === 'prog-' || v === 'prog+') { zmien({ prog: clamp(z.prog + (v === 'prog+' ? 0.03 : -0.03), 0.5, 0.99) }); say(`Próg tła: ${Math.round(z.prog * 100)} %`); }
+  else if (v === 'wiecej' || v === 'mniej') { pushUndo({ type: 'move', items: [{ obj: z.root, prev: localMatrix(z.root) }] }); z.root.scale.multiplyScalar(v === 'wiecej' ? 1.25 : 0.8); }
+  else if (v === 'domnie') {                      // zwróć do oczu
+    pushUndo({ type: 'move', items: [{ obj: z.root, prev: localMatrix(z.root) }] });
+    const oko = viewCamera().getWorldPosition(new THREE.Vector3());
+    z.root.lookAt(oko);
+  }
+  else if (v === 'usun') {
+    const i = zdjecia.indexOf(z);
+    if (i >= 0) zdjecia.splice(i, 1);
+    z.root.removeFromParent();
+    pushUndo({ type: 'remove', objs: [z], list: zdjecia });
+    zamknijOkno();
+    if (zdjeciePC === z) pokazZdjeciePC(null);
+    say('Zdjęcie usunięte (B – cofnij)');
+  }
+}
+
+function layoutOknaZdjecia(B, row, W, P) {
+  const z = okno.obj.userData.zdjecie;
+  B.push({ kind: 'info', id: 'noop', x: P, y: 16, w: W - 2 * P - 110, h: 60, color: '#ffb15c', text: 'Zdjęcie: ' + z.nazwa });
+  B.push({ kind: 'button', id: 'okno:zamknij', text: '', icon: 'anuluj', x: W - P - 96, y: 14, w: 96, h: 70 });
+  B.push({ kind: 'info', id: 'noop', x: P, y: 80, w: W - 2 * P, h: 40, color: '#9aa0a6',
+           text: (z.przypiete ? 'Przypięte · ' : '') + `krycie ${Math.round(z.przezr * 100)} %` + (z.bezTla ? ` · bez tła (próg ${Math.round(z.prog * 100)} %)` : '') });
+  row(132, 128, [{ id: 'zd:pin', text: z.przypiete ? 'Odepnij' : 'Przypnij', icon: 'przypnij', active: z.przypiete },
+                 { id: 'zd:tlo', text: 'Usuń białe tło', icon: 'bezTla', active: z.bezTla, flex: 1.35 },
+                 { id: 'zd:przezr', text: `Krycie ${Math.round(z.przezr * 100)} %`, icon: 'ghost', active: z.przezr < 1, flex: 1.2 },
+                 { id: 'zd:usun', text: 'Usuń', icon: 'usun' }]);
+  row(276, 86, [{ id: 'zd:prog-', text: 'Próg −', disabled: !z.bezTla }, { id: 'zd:prog+', text: 'Próg +', disabled: !z.bezTla },
+                { id: 'zd:mniej', text: '', icon: 'minus' }, { id: 'zd:wiecej', text: '', icon: 'plus' }, { id: 'zd:domnie', text: 'Do mnie', icon: 'oko', flex: 1.2 }]);
+  B.push({ kind: 'info', id: 'noop', x: P, y: 392, w: W - 2 * P, h: 160, color: '#9aa0a6', align: 'center',
+           text: z.przypiete ? 'Przypięte zdjęcie stoi w miejscu · Odepnij, żeby je przenieść' : 'Grip na zdjęciu = chwyć · dwie ręce = obróć i powiększ · B = cofnij' });
+  okno.buttons = B;
+  return B;
+}
+
+function pokazZdjeciePC(z) {
+  zdjeciePC = z;
+  ui.zdjBox.style.display = z ? 'block' : 'none';
+  if (!z) return;
+  ui.zdjText.textContent = 'Zdjęcie: ' + z.nazwa + (z.przypiete ? ' (przypięte)' : '');
+  ui.zdjPin.textContent = z.przypiete ? 'Odepnij' : 'Przypnij';
+  ui.zdjPin.classList.toggle('primary', z.przypiete);
+  ui.zdjTlo.classList.toggle('primary', z.bezTla);
+  ui.zdjPrzezr.textContent = `Krycie ${Math.round(z.przezr * 100)} %`;
+  ui.zdjProg.value = String(Math.round(z.prog * 100));
+  ui.zdjSkala.value = String(Math.round(z.root.scale.x / z.szer * 100));
+}
+// ============================================================================
+// TRYB HOLOGRAMU: części jak świecące hologramy (poświata krawędzi, linie skanowania) + projektor pod modelem
+// Kolory i przekrój działają dalej — zmienia się tylko sposób rysowania (wspólny kod w sectionShader).
+// ============================================================================
+const holo = { wl: false, materialy: new Map(), projektor: null, licznik: 0 };
+
+function stosujHoloDoMaterialu(m) {
+  if (holo.materialy.has(m)) return;
+  holo.materialy.set(m, { transparent: m.transparent, depthWrite: m.depthWrite, blending: m.blending });
+  m.transparent = true; m.depthWrite = false; m.blending = THREE.AdditiveBlending;
+}
+
+function stosujHoloDoCzesci() {
+  for (const p of parts) for (const m of mats(p.mesh)) stosujHoloDoMaterialu(m);
+}
+
+function ustawHologram(wl) {
+  holo.wl = !!wl;
+  SECTION_UNI.uHolo.value = holo.wl;
+  if (holo.wl) stosujHoloDoCzesci();
+  else {
+    for (const [m, st] of holo.materialy) { m.transparent = st.transparent; m.depthWrite = st.depthWrite; m.blending = st.blending; }
+    holo.materialy.clear();
+  }
+  if (ui.holoBox) ui.holoBox.checked = holo.wl;
+  if (holo.wl && CONFIG.HOLO_PROJEKTOR) zbudujProjektor();
+  if (holo.projektor) holo.projektor.visible = holo.wl && CONFIG.HOLO_PROJEKTOR;
+  say(holo.wl ? 'Tryb hologramu: włączony' : 'Tryb hologramu: wyłączony');
+}
+
+// Projektor: podstawa z pierścieniem świetlnym, stożek światła do góry, poświata na podłodze
+function zbudujProjektor() {
+  if (holo.projektor) return;
+  const g = new THREE.Group();
+  g.name = 'Projektor hologramu';
+  const kol = new THREE.Color(CONFIG.HOLO_KOLOR);
+  const metal = new THREE.MeshStandardMaterial({ color: 0x1a2028, metalness: 0.85, roughness: 0.3 });
+  const podstawa = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.12, 0.12, 64), metal);
+  podstawa.position.y = -0.06;
+  const pierscien = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.025, 12, 96), new THREE.MeshBasicMaterial({ color: kol, toneMapped: false }));
+  pierscien.rotation.x = Math.PI / 2; pierscien.position.y = 0.002;
+  const soczewka = new THREE.Mesh(new THREE.CircleGeometry(0.8, 64), new THREE.MeshBasicMaterial({ color: kol, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+  soczewka.rotation.x = -Math.PI / 2; soczewka.position.y = 0.003;
+  // stożek światła: przezroczystość zanika ku górze (tekstura z gradientem)
+  const cv = document.createElement('canvas'); cv.width = 4; cv.height = 128;
+  const cx = cv.getContext('2d'), gr = cx.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,0.32)');
+  cx.fillStyle = gr; cx.fillRect(0, 0, 4, 128);
+  const tx = new THREE.CanvasTexture(cv);
+  const stozek = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 0.85, 1, 64, 1, true),
+    new THREE.MeshBasicMaterial({ color: kol, map: tx, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  stozek.position.y = 0.5;
+  const cv2 = document.createElement('canvas'); cv2.width = cv2.height = 128;
+  const c2 = cv2.getContext('2d'), rg = c2.createRadialGradient(64, 64, 0, 64, 64, 64);
+  rg.addColorStop(0, 'rgba(255,255,255,0.6)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  c2.fillStyle = rg; c2.fillRect(0, 0, 128, 128);
+  const poswiata = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: kol, map: new THREE.CanvasTexture(cv2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  poswiata.rotation.x = -Math.PI / 2; poswiata.position.y = -0.115;
+  g.add(podstawa, pierscien, soczewka, stozek, poswiata);
+  g.userData = { pierscien, stozek, soczewka };
+  g.visible = false;
+  scene.add(g);
+  holo.projektor = g;
+}
+
+function aktualizujHologram(dt) {
+  SECTION_UNI.uCzas.value += dt;
+  if (!holo.wl) return;
+  if (++holo.licznik % 30 === 0) stosujHoloDoCzesci();          // nowe części (kopie, belki, pliki) też jako hologram
+  const P = holo.projektor;
+  if (!P || !P.visible || !cadRoot) return;
+  if (holo.licznik % 10 === 0 || !P.userData.ramka) {           // położenie: pod widocznymi częściami
+    const box = new THREE.Box3();
+    for (const m of visibleParts()) box.union(new THREE.Box3().setFromObject(m));
+    if (!box.isEmpty()) P.userData.ramka = box;
+  }
+  const b = P.userData.ramka;
+  if (!b) return;
+  const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+  const r = clamp(Math.max(sz.x, sz.z) * 0.55, 0.06, 3);
+  const wys = Math.max(0.02, sz.y);
+  P.position.set(c.x, b.min.y - Math.max(0.02, r * 0.15), c.z);
+  P.scale.set(r, r, r);
+  P.userData.stozek.scale.set(1, (wys + Math.max(0.02, r * 0.15)) / r, 1);
+  P.userData.stozek.position.y = P.userData.stozek.scale.y / 2;
+  P.userData.pierscien.rotation.z += dt * 0.6;
+  P.userData.stozek.material.opacity = 0.85 + 0.15 * Math.sin(SECTION_UNI.uCzas.value * 7.0);
+}
 // ============================================================================
 // TŁO 360° (VR i ekran; w AR zawsze pokój z kamer)
 // ============================================================================
@@ -4307,6 +4676,7 @@ async function przelaczSzkicownik(wlacz) {
   try {
     if (wlacz) {
       zamknijOkno();
+      if (holo.wl) ustawHologram(false);
       if (rozstrzel.f) { ustawRozstrzelenie(0); say('Model złożony z powrotem (Szkicownik pracuje na złożonym modelu)'); }
       if (!szkicownik) {
         say('Wczytywanie Szkicownika…');
@@ -4337,7 +4707,7 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get recentList() { return recentList; }, get szkicownik() { return szkicownik; }, przelaczSzkicownik,
     get pliki() { return pliki; }, zapiszStep, loadFiles, copyParts, hideObjects, selectObject, grupujZaznaczone, rozgrupujZaznaczone,
     get grupyCzesci() { return grupyCzesci; }, get selectedMeshes() { return selectedMeshes; },
-    okno, OKNO, otworzOkno, odswiezOkno, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
+    okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
     requestScreenshot, shotStore, modelStore, undo, paletteAction, layoutPalette, refreshPaletteTexture, editKey, openNoteEditor, closeNoteEditor, createNote,
@@ -4362,6 +4732,7 @@ function tick() {
   }
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toast.sprite.visible = false; }
   aktualizujBlysk(dt);
+  aktualizujHologram(dt);
   updateHighlights();
   updateSection();
   updateMeasureLabels();

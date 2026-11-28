@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -159,8 +159,9 @@ def watch(page, errors):
     def on_console(m):
         if m.type in ("error", "warning") and not any(re.search(h, m.text) for h in HARMLESS):
             errors.append(f"{m.type}: {m.text}")
+            if m.type == "error": print(f"  [konsola] {m.text[:400]}", flush=True)
     page.on("console", on_console)
-    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    page.on("pageerror", lambda e: (errors.append(f"pageerror: {e}"), print(f"  [pageerror] {e}", flush=True)))
 
 def wait_loaded(page):
     page.wait_for_function("['Wczytano','Błąd','Nie udało'].some(s => document.getElementById('status').textContent.startsWith(s))", timeout=90000)
@@ -322,6 +323,24 @@ def test_pc(browser):
     page.click("#noteSave")
     check("komentarz z dyktowania zapisany", page.evaluate("window.__viewer.notes.length && window.__viewer.notes[0].text") == GEMINI_TEXT)
 
+    # --- zdjęcie z dysku jako płytka w przestrzeni (PC) ---
+    page.set_input_files("#zdjFile", str(ROOT / "tla" / "kosmos_planeta.jpg"))
+    page.wait_for_function("window.__viewer.zdjecia.length === 1", timeout=10000)
+    page.click("#zdjTlo"); page.click("#zdjPrzezr")
+    r = page.evaluate("""(() => { const V = window.__viewer, z = V.zdjecia[0];
+        return { box: getComputedStyle(document.getElementById('zdjBox')).display, bez: z.u.bezTla.value, op: z.mat.opacity }; })()""")
+    check("PC: „Wstaw zdjęcie” — płytka w scenie, usuń białe tło, przezroczystość", r["box"] == "block" and r["bez"] and abs(r["op"] - 0.7) < 1e-6, str(r))
+    page.evaluate("window.__viewer.pokazZdjeciePC(null)")
+    vw = page.evaluate("[window.innerWidth, window.innerHeight]")
+    page.mouse.click(vw[0] / 2, vw[1] / 2)
+    r = page.evaluate("getComputedStyle(document.getElementById('zdjBox')).display")
+    page.click("#zdjUsun")
+    r2 = page.evaluate("window.__viewer.zdjecia.length")
+    page.keyboard.press("Control+z")
+    r3 = page.evaluate("window.__viewer.zdjecia.length")
+    page.evaluate("(() => { const V = window.__viewer; V.akcjaZdjecia(V.zdjecia[0], 'usun'); V.undoStack.pop(); })()")
+    check("PC: klik w zdjęcie pokazuje jego opcje; Usuń + Ctrl+Z", r == "block" and r2 == 0 and r3 == 1, f"{r} {r2} {r3}")
+
     # --- kilka plików w jednym złożeniu (drugi STEP + STL), zmiany, zapis jako STEP ---
     stl = OUT / "test_szescian.stl"
     zapisz_stl_szescian(stl)
@@ -381,7 +400,10 @@ window.T = (() => {
   const V = window.__viewer, THREE = V.THREE, dev = window.__xrDevice;
   const frame = () => V.renderer.info.render.frame;
   const T = {
-    async frames(n = 3) { const f0 = frame(); while (frame() < f0 + n) await new Promise(r => setTimeout(r, 10)); },
+    async frames(n = 3) {                            // render stoi (wyjątek w pętli) → błąd zamiast zawieszenia testu
+      const f0 = frame(), t0 = Date.now();
+      while (frame() < f0 + n) { if (Date.now() - t0 > 15000) throw new Error('render stoi (brak klatek 15 s)'); await new Promise(r => setTimeout(r, 10)); }
+    },
     ctrl(hand) { return V.controllers.find(c => c.userData.handed === hand); },
     // ustaw kontroler w punkcie eye (świat three.js) i skieruj promień na target
     pose(hand, eye, target) {
@@ -869,6 +891,29 @@ def test_xr(browser):
     check("tło: Kosmos (rysowane), Planeta (zdjęcie), miniatury w panelu", r["h1"] == "tlo:kosmos" and r["kosmos"] and r["planeta"] and r["mini"] >= 7, str(r))
     check("tło z internetu (Poly Haven, HDR) + obrót tła, wybór zapamiętany", r["net"] and r["obrot"] == 45 and r["pamiec"] == "net:venice_sunset" and r["szary"], str(r))
 
+
+    # kropka celowania na panelu, tło warsztat, tryb hologramu (projektor), Szkicownik w panelu narzędzi
+    r = E("""await T.palClick('page:widok'); await T.frames(2);
+             const w = async (warunek) => { for (let k = 0; k < 200 && !warunek(); k++) await new Promise(r => setTimeout(r, 50)); await T.frames(2); };
+             const p = T.palPoint('tlo:warsztat');
+             T.pose('right', p.clone().add(new V.THREE.Vector3(0, 0.1, 0.25)).toArray(), p.toArray()); await T.frames(4);
+             const u = T.ctrl('right').userData;
+             const kropka = u.kropka.visible && u.kropka.position.distanceTo(p) < 0.03, promien = u.ray.material.color.getHex() !== 0xffffff;
+             await T.click('right', 'trigger'); await w(() => !V.tlo.laduje);
+             const warsztat = V.tlo.id === 'warsztat' && V.scene.background.isTexture;
+             await T.palClick('holo'); await T.frames(12);
+             const m = T.part('Slup').material;
+             const holoWl = V.holo.wl && m.transparent && m.blending === V.THREE.AdditiveBlending && V.holo.projektor && V.holo.projektor.visible;
+             const pod = V.holo.projektor.position.y < T.centerOf('Plyta_bazowa').y;
+             await T.palClick('holo'); await T.frames(3);
+             const wyl = !V.holo.wl && !T.part('Slup').material.transparent && !V.holo.projektor.visible;
+             await T.palClick('tlo:szary'); await w(() => !V.tlo.laduje);
+             await T.palClick('page:narzedzia'); await T.frames(3);
+             const szk = !!V.pal.buttons.find(b => b.id === 'tryb:szkicownik' && b.y < 500);
+             return { kropka, promien, warsztat, holoWl, pod, wyl, szk };""")
+    check("panel: kropka celowania w miejscu trafienia, promień zmienia kolor nad panelem", r["kropka"] and r["promien"], str(r))
+    check("tło „Warsztat hi‑tech”; tryb hologramu: części świecą, projektor pod modelem, wyłączenie przywraca", r["warsztat"] and r["holoWl"] and r["pod"] and r["wyl"], str(r))
+    check("Szkicownik jako przycisk w karcie narzędzi", r["szk"], str(r))
     # trzymasz część: prawy spust = kopia w tym miejscu (dalej trzymasz oryginał), A = ukryj; B cofa
     shots0 = page.inner_text("#shotCount")
     r = E("""const p0 = T.centerOf('Slup'), n0 = V.parts.length;
@@ -1031,6 +1076,67 @@ def test_xr_menu(browser):
     check("tło: własne zdjęcie 360° z Google Drive (lista pokazuje zdjęcia)",
           r["h"] == "tlodrive" and r["tryb"] == "obraz" and "panorama.jpg" in r["names"] and "test_zlozenie.step" not in r["names"]
           and r["id"] == "wlasne" and r["bg"] and r["page"] == "widok", str(r))
+    # zdjęcie / szkic z Google Drive w przestrzeni: Menu → Zdjęcie → lista → płytka przed oczami
+    r = E(f"""V.paletteAction('page:menu'); await T.frames(3);
+              const h = await T.palClick('menu:zdjecie'); {wait_items}
+              const names = V.browser.items.map(i => i.name), tryb = V.browser.tryb, cel = V.browser.cel;
+              await T.palClick('drvi:' + names.indexOf('panorama.jpg'));
+              for (let k = 0; k < 200 && !V.zdjecia.length; k++) await new Promise(r => setTimeout(r, 50));
+              await T.frames(3);
+              const z = V.zdjecia[0];
+              const oko = V.renderer.xr.getCamera().getWorldPosition(new V.THREE.Vector3());
+              return {{ h, names, tryb, cel, ile: V.zdjecia.length, odl: z ? z.root.position.distanceTo(oko) : -1,
+                       szer: z ? z.root.scale.x : 0, prop: z ? z.root.scale.x / z.root.scale.y : 0, tlo: V.tlo.id, view: V.pal.menuView, tryb2: V.browser.tryb }};""")
+    check("zdjęcie z Google Drive: Menu → Zdjęcie → płytka przed oczami",
+          r["h"] == "menu:zdjecie" and r["tryb"] == "obraz" and r["cel"] == "zdjecie" and "panorama.jpg" in r["names"]
+          and r["ile"] == 1 and 0.5 < r["odl"] < 0.9 and abs(r["szer"] - 0.4) < 1e-6 and abs(r["prop"] - 2) < 0.05
+          and r["tlo"] == "wlasne" and r["view"] == "glowne" and r["tryb2"] == "cad", str(r))
+    r = E("""V.paletteAction('page:narzedzia'); V.paletteAction('tool:wskaz'); V.paletteAction('grab:czesc'); S0 = null; await T.frames(2);
+             const z = V.zdjecia[0], c = z.root.position.clone();
+             const n = new V.THREE.Vector3(0, 0, 1).applyQuaternion(z.root.quaternion);
+             const celuj = async () => { T.pose('right', c.clone().addScaledVector(n, 0.3).add(new V.THREE.Vector3(0.05, 0.03, 0)).toArray(), c.clone().add(new V.THREE.Vector3(0.05, 0.03, 0)).toArray()); await T.frames(4); };
+             await celuj();
+             const trafia = !!T.ctrl('right').userData.zdjHit;
+             await T.click('right', 'trigger'); await T.frames(3);
+             const okno = V.okno.mesh.visible && V.okno.obj === z.root;
+             const h1 = await T.oknoClick('okno:zd:tlo');
+             const bezTla = z.u.bezTla.value;
+             const h2 = await T.oknoClick('okno:zd:przezr');
+             const op = z.mat.opacity;
+             const h3 = await T.oknoClick('okno:zd:pin');
+             const pin = z.przypiete;
+             await T.oknoClick('okno:zamknij');
+             // przypięte: grip na zdjęciu go nie rusza
+             const p0 = z.root.position.clone();
+             T.tipAt('right', p0.toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const heldPin = T.ctrl('right').userData.held;
+             const k = T.ctrl('right'), e = k.position.clone();
+             T.tipAt('right', p0.clone().add(new V.THREE.Vector3(0.1, 0, 0)).toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruszonePin = z.root.position.distanceTo(p0);
+             // odepnij i przenieś
+             V.akcjaZdjecia(z, 'pin');
+             T.tipAt('right', p0.toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held;
+             const heldZd = !!(held && held.meshes && held.meshes.length === 1 && held.meshes[0] === z.root);
+             T.tipAt('right', p0.clone().add(new V.THREE.Vector3(0.1, 0, 0)).toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruszone = z.root.position.distanceTo(p0);
+             await T.click('right', 'b-button');
+             const cofPrzes = z.root.position.distanceTo(p0);
+             // usuń i cofnij
+             V.akcjaZdjecia(z, 'usun'); await T.frames(2);
+             const usun = !V.zdjecia.length && !z.root.parent;
+             await T.click('right', 'b-button');
+             const wrocilo = V.zdjecia.length === 1 && z.root.parent === V.scene;
+             return { trafia, okno, h1, bezTla, h2, op, h3, pin, heldPin: heldPin && heldPin.kind, ruszonePin, heldZd, ruszone, cofPrzes, usun, wrocilo };""".replace("S0 = null; ", ""))
+    check("Wskaż + spust na zdjęciu: okienko (usuń białe tło, przezroczystość, przypnij)",
+          r["trafia"] and r["okno"] and r["h1"] == "okno:zd:tlo" and r["bezTla"] and r["h2"] == "okno:zd:przezr"
+          and abs(r["op"] - 0.7) < 1e-6 and r["h3"] == "okno:zd:pin" and r["pin"], str(r))
+    check("zdjęcie: przypięte nie rusza się, odpięte chwyta grip (B cofa), usuń + B przywraca",
+          r["ruszonePin"] < 1e-6 and r["heldZd"] and abs(r["ruszone"] - 0.1) < 0.01 and r["cofPrzes"] < 1e-6 and r["usun"] and r["wrocilo"], str(r))
     E("V.paletteAction('page:menu'); await T.frames(3);")
     page.screenshot(path=str(OUT / "screenshot_vr_menu.png"))
     page.close()
@@ -1082,7 +1188,10 @@ window.SZ = (() => {
   const S = () => V.szkicownik;
   const frame = () => V.renderer.info.render.frame;
   const Z = {
-    async frames(n = 3) { const f0 = frame(); while (frame() < f0 + n) await new Promise(r => setTimeout(r, 10)); },
+    async frames(n = 3) {                            // render stoi (wyjątek w pętli) → błąd zamiast zawieszenia testu
+      const f0 = frame(), t0 = Date.now();
+      while (frame() < f0 + n) { if (Date.now() - t0 > 15000) throw new Error('render stoi (brak klatek 15 s)'); await new Promise(r => setTimeout(r, 10)); }
+    },
     async czekaj() { await Z.frames(2); while (S().zajety) await new Promise(r => setTimeout(r, 30)); await Z.frames(3); },
     ekran(p) {                                   // punkt świata → piksele okna (PC)
       const v = p.clone().project(S().api.camera);
@@ -1305,6 +1414,35 @@ def test_szkicownik_pc(browser):
           r["n"] == n0 + 1 and r["nazwa"].startswith("Belka") and r["def"]["typ"] == "walec" and r["def"]["r"] == 10 and r["def"]["h"] % 10 == 0, f"{pg} {r}")
     klik("bk:prostokat")
     klik("narz:wybierz")
+    n0 = E("return S.projekt.bryly.length;")
+    # szkic na ścianie bryły: „Postaw płaszczyznę” + klik w górną ścianę → płaszczyzna na niej, prostokąt, wyciągnięcie stoi na ścianie
+    klik("tab:szkic")
+    klik("pl:wlasna")
+    r0 = E("""const u = S.osGoryIndeks(), c = S.naSiatke(S.swiatDoCad(S.api.controls.target)); c[u] += 200;
+              const b = await S.projekt.dodaj({ typ: 'prostopadloscian', dx: 80, dy: 80, dz: 20 }, { nazwa: 'Podstawka', poz: c }); await SZ.frames(3);
+              const min = b.poz.map((v, i) => v + b.ramka.min[i]), max = b.poz.map((v, i) => v + b.ramka.max[i]);
+              const p = min.map((v, i) => (v + max[i]) / 2); p[u] = max[u];
+              return { top: max[u], u, xy: SZ.ekran(S.cadDoSwiata(p)), staw: S.stawianiePl };""")
+    page.mouse.click(r0["xy"][0], r0["xy"][1])
+    E("await SZ.frames(2);")
+    r1 = E("const pl = S.szkic.s.plaszczyzna; return { wl: typeof pl === 'object', n: pl.n, o: pl.o, ods: S.szkic.s.odsuniecie, staw: S.stawianiePl };")
+    st = E("await SZ.frames(2); const s = S.szkic.s, pl = s.plaszczyzna; return SZ.ekran(S.cadDoSwiata(S.zPlaszczyzny([0, 0], 0)));")
+    page.mouse.click(st[0], st[1])
+    E("await SZ.frames(2);")
+    szkic_klik(30, 0); szkic_klik(30, 30); szkic_klik(0, 30); szkic_klik(0, 0)
+    klik("sz:wysokosc")
+    for k in ["1", "0", "Enter"]:
+        page.keyboard.press(k)
+    E("await SZ.czekaj();")
+    r2 = E("""const b = S.projekt.bryly[S.projekt.bryly.length - 1], u = S.osGoryIndeks();
+              return { typ: b.def.typ, wl: typeof b.def.plaszczyzna === 'object', vol: b.objetosc, dol: b.poz[u] + b.ramka.min[u] };""")
+    check("szkic na ścianie bryły: płaszczyzna postawiona kliknięciem w górną ścianę (normalna = oś góry)",
+          r0["staw"] and r1["wl"] and r1["n"][r0["u"]] == 1 and abs(r1["o"][r0["u"]] - r0["top"]) < 1e-3 and r1["ods"] == 0 and not r1["staw"], f"{r0} {r1}")
+    check("szkic na ścianie bryły: wyciągnięcie 30 × 30 × 10 stoi na tej ścianie", r2["typ"] == "wyciagniecie" and r2["wl"] and abs(r2["vol"] - 9000) < 0.1 and abs(r2["dol"] - r0["top"]) < 1e-3, str(r2))
+    klik("pl:XY")
+    page.keyboard.press("Escape")
+    E("await S.projekt.usun([S.projekt.bryly.find(x => x.nazwa === 'Podstawka').id]); await SZ.frames(2);")
+    klik("tab:bryly")
     n0 = E("return S.projekt.bryly.length;")
     klik("tab:szkic")
     klik("sz:linia")
@@ -1630,6 +1768,42 @@ def test_szkicownik_vr(browser):
           r["hv"] == "narz:belka" and r["a"] > 20 and r["opis"] and r["n"] == 1 and r["nazwa"].startswith("Belka") and d["typ"] == "prostopadloscian"
           and d["dx"] == 30 and d["dz"] == 20 and d["dy"] % 10 == 0 and d["dy"] > 0 and abs(r["vol"] - 600 * d["dy"]) < 0.1, str(r))
     check("szkicownik VR: B cofa belkę", r["poB"] == 0, str(r))
+
+    # cięcie płaszczyznami z rąk: zaznacz bryłę, prawa ręka = płaszczyzna, spust = 2 kawałki; lewy spust = druga płaszczyzna → krawędź, 4 kawałki
+    r = E("""const n0 = S.projekt.bryly.length;
+             const sw = new V.THREE.Vector3(); S.root.getWorldScale(sw);
+             const W = new V.THREE.Vector3(0.2, 1.3, -0.6), bokMM = Math.round(0.1 / sw.x);
+             const nowa = async (nazwa) => { const b = await S.projekt.dodaj({ typ: 'prostopadloscian', dx: bokMM, dy: bokMM, dz: bokMM }, { nazwa, poz: S.swiatDoCad(W) }); await SZ.frames(2); return b; };
+             const b1 = await nowa('DoCiecia');
+             const hv = await SZ.klik('narz:ciecie');
+             S.wybierz(b1.id);
+             T.pose('right', [W.x + 0.02, W.y, W.z + 0.165], [W.x + 0.02, W.y, W.z - 1]); await T.frames(4);
+             const kw = S.ciecie.widok && S.ciecie.widok.kw[0].visible;
+             await T.click('right', 'trigger'); await SZ.czekaj();
+             const kaw = S.projekt.bryly.filter(b => b.def.typ === 'ciecie').map(b => Math.round(b.objetosc / b1.objetosc * 100));
+             // dwie płaszczyzny: lewa ręka wskazuje w bok (płaszczyzna prostopadła do drugiej)
+             const b2 = await nowa('DoCiecia2');
+             S.wybierz(b2.id);
+             T.pose('left', [W.x + 0.165, W.y, W.z + 0.01], [W.x - 1, W.y, W.z + 0.01]); await T.frames(3);
+             await T.click('left', 'trigger'); await T.frames(4);
+             const dwie = S.ciecie.dwie, krawedz = S.ciecie.krawedz;
+             const przed = S.projekt.bryly.length;
+             await T.click('right', 'trigger'); await SZ.czekaj();
+             const kaw4 = S.projekt.bryly.length - przed + 1;
+             // płaszczyzna obok bryły → komunikat, nic się nie zmienia
+             const b3 = await nowa('DoCiecia3');
+             S.wybierz(b3.id); S.ciecie.dwie = false;
+             T.pose('right', [W.x + 0.5, W.y, W.z + 0.165], [W.x + 0.5, W.y, W.z - 1]); await T.frames(4);
+             await T.click('right', 'trigger'); await SZ.czekaj();
+             const msg = S.msg, b3jest = !!S.bryla(b3.id);
+             const limit = S.silnik.limity.CIECIE_TIMEOUT_MS;
+             await S.projekt.usun(S.projekt.bryly.filter(b => b.nazwa.startsWith('DoCiecia')).map(b => b.id)); await SZ.frames(2);
+             await SZ.klik('narz:wybierz'); T.pose('left', [-0.25, 1.1, -0.25]); await T.frames(2);
+             return { hv, kw, kaw, dwie, krawedz, kaw4, msg, b3jest, limit };""")
+    check("cięcie z rąk: kwadrat w ręce, spust tnie zaznaczoną bryłę na 2 kawałki (70 % / 30 %)",
+          r["hv"] == "narz:ciecie" and r["kw"] and sorted(r["kaw"]) == [30, 70], str(r))
+    check("cięcie z rąk: lewy spust = druga płaszczyzna, widać krawędź przecięcia, 4 kawałki", r["dwie"] and r["krawedz"] and r["kaw4"] == 4, str(r))
+    check("cięcie z rąk: płaszczyzna obok bryły → komunikat; limit czasu 12 s", "nie przecina" in r["msg"] and r["b3jest"] and r["limit"] == 12000, str(r))
 
     # spust w pustym miejscu = odznacz
     E("T.pose('right', [0.6, 1.6, 0.3], [1.5, 2.5, 0.5]); await T.frames(3); await T.click('right', 'trigger');")
