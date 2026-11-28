@@ -158,6 +158,13 @@ const RYSUNKI = {
   minus: (c) => { linia(c, 22, 50, 78, 50); },
   ok: (c) => { linia(c, 18, 52, 40, 74, 84, 26); },
   wroc: (c) => { strzalka(c, 82, 50, 18, 50, 20); },
+  // zdjęcie: ramka z górami i słońcem
+  zdjecie: (c) => { prost(c, 10, 20, 80, 60, 6); linia(c, 18, 72, 40, 46, 54, 60, 64, 50, 82, 72); kolo(c, 66, 36, 7, true); },
+  // pinezka
+  przypnij: (c) => { c.beginPath(); c.arc(50, 32, 16, 0, Math.PI * 2); c.fill(); linia(c, 32, 52, 68, 52); linia(c, 50, 52, 50, 90); },
+  // usuń białe tło: szachownica (przezroczystość) + kreska szkicu
+  bezTla: (c) => { c.save(); c.globalAlpha = 0.4; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2 === 0) c.fillRect(14 + i * 18, 14 + j * 18, 18, 18); c.restore();
+                   prost(c, 14, 14, 72, 72, 4); c.beginPath(); c.moveTo(22, 70); c.bezierCurveTo(40, 20, 60, 90, 78, 30); c.stroke(); },
 };
 // ikona „szkicownik”: sześcian + ołówek (złożona)
 RYSUNKI.szkicownik = (c) => {

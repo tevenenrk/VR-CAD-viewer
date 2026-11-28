@@ -159,8 +159,9 @@ def watch(page, errors):
     def on_console(m):
         if m.type in ("error", "warning") and not any(re.search(h, m.text) for h in HARMLESS):
             errors.append(f"{m.type}: {m.text}")
+            if m.type == "error": print(f"  [konsola] {m.text[:400]}", flush=True)
     page.on("console", on_console)
-    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    page.on("pageerror", lambda e: (errors.append(f"pageerror: {e}"), print(f"  [pageerror] {e}", flush=True)))
 
 def wait_loaded(page):
     page.wait_for_function("['Wczytano','Błąd','Nie udało'].some(s => document.getElementById('status').textContent.startsWith(s))", timeout=90000)
@@ -322,6 +323,24 @@ def test_pc(browser):
     page.click("#noteSave")
     check("komentarz z dyktowania zapisany", page.evaluate("window.__viewer.notes.length && window.__viewer.notes[0].text") == GEMINI_TEXT)
 
+    # --- zdjęcie z dysku jako płytka w przestrzeni (PC) ---
+    page.set_input_files("#zdjFile", str(ROOT / "tla" / "kosmos_planeta.jpg"))
+    page.wait_for_function("window.__viewer.zdjecia.length === 1", timeout=10000)
+    page.click("#zdjTlo"); page.click("#zdjPrzezr")
+    r = page.evaluate("""(() => { const V = window.__viewer, z = V.zdjecia[0];
+        return { box: getComputedStyle(document.getElementById('zdjBox')).display, bez: z.u.bezTla.value, op: z.mat.opacity }; })()""")
+    check("PC: „Wstaw zdjęcie” — płytka w scenie, usuń białe tło, przezroczystość", r["box"] == "block" and r["bez"] and abs(r["op"] - 0.7) < 1e-6, str(r))
+    page.evaluate("window.__viewer.pokazZdjeciePC(null)")
+    vw = page.evaluate("[window.innerWidth, window.innerHeight]")
+    page.mouse.click(vw[0] / 2, vw[1] / 2)
+    r = page.evaluate("getComputedStyle(document.getElementById('zdjBox')).display")
+    page.click("#zdjUsun")
+    r2 = page.evaluate("window.__viewer.zdjecia.length")
+    page.keyboard.press("Control+z")
+    r3 = page.evaluate("window.__viewer.zdjecia.length")
+    page.evaluate("(() => { const V = window.__viewer; V.akcjaZdjecia(V.zdjecia[0], 'usun'); V.undoStack.pop(); })()")
+    check("PC: klik w zdjęcie pokazuje jego opcje; Usuń + Ctrl+Z", r == "block" and r2 == 0 and r3 == 1, f"{r} {r2} {r3}")
+
     # --- kilka plików w jednym złożeniu (drugi STEP + STL), zmiany, zapis jako STEP ---
     stl = OUT / "test_szescian.stl"
     zapisz_stl_szescian(stl)
@@ -381,7 +400,10 @@ window.T = (() => {
   const V = window.__viewer, THREE = V.THREE, dev = window.__xrDevice;
   const frame = () => V.renderer.info.render.frame;
   const T = {
-    async frames(n = 3) { const f0 = frame(); while (frame() < f0 + n) await new Promise(r => setTimeout(r, 10)); },
+    async frames(n = 3) {                            // render stoi (wyjątek w pętli) → błąd zamiast zawieszenia testu
+      const f0 = frame(), t0 = Date.now();
+      while (frame() < f0 + n) { if (Date.now() - t0 > 15000) throw new Error('render stoi (brak klatek 15 s)'); await new Promise(r => setTimeout(r, 10)); }
+    },
     ctrl(hand) { return V.controllers.find(c => c.userData.handed === hand); },
     // ustaw kontroler w punkcie eye (świat three.js) i skieruj promień na target
     pose(hand, eye, target) {
@@ -1054,6 +1076,67 @@ def test_xr_menu(browser):
     check("tło: własne zdjęcie 360° z Google Drive (lista pokazuje zdjęcia)",
           r["h"] == "tlodrive" and r["tryb"] == "obraz" and "panorama.jpg" in r["names"] and "test_zlozenie.step" not in r["names"]
           and r["id"] == "wlasne" and r["bg"] and r["page"] == "widok", str(r))
+    # zdjęcie / szkic z Google Drive w przestrzeni: Menu → Zdjęcie → lista → płytka przed oczami
+    r = E(f"""V.paletteAction('page:menu'); await T.frames(3);
+              const h = await T.palClick('menu:zdjecie'); {wait_items}
+              const names = V.browser.items.map(i => i.name), tryb = V.browser.tryb, cel = V.browser.cel;
+              await T.palClick('drvi:' + names.indexOf('panorama.jpg'));
+              for (let k = 0; k < 200 && !V.zdjecia.length; k++) await new Promise(r => setTimeout(r, 50));
+              await T.frames(3);
+              const z = V.zdjecia[0];
+              const oko = V.renderer.xr.getCamera().getWorldPosition(new V.THREE.Vector3());
+              return {{ h, names, tryb, cel, ile: V.zdjecia.length, odl: z ? z.root.position.distanceTo(oko) : -1,
+                       szer: z ? z.root.scale.x : 0, prop: z ? z.root.scale.x / z.root.scale.y : 0, tlo: V.tlo.id, view: V.pal.menuView, tryb2: V.browser.tryb }};""")
+    check("zdjęcie z Google Drive: Menu → Zdjęcie → płytka przed oczami",
+          r["h"] == "menu:zdjecie" and r["tryb"] == "obraz" and r["cel"] == "zdjecie" and "panorama.jpg" in r["names"]
+          and r["ile"] == 1 and 0.5 < r["odl"] < 0.9 and abs(r["szer"] - 0.4) < 1e-6 and abs(r["prop"] - 2) < 0.05
+          and r["tlo"] == "wlasne" and r["view"] == "glowne" and r["tryb2"] == "cad", str(r))
+    r = E("""V.paletteAction('page:narzedzia'); V.paletteAction('tool:wskaz'); V.paletteAction('grab:czesc'); S0 = null; await T.frames(2);
+             const z = V.zdjecia[0], c = z.root.position.clone();
+             const n = new V.THREE.Vector3(0, 0, 1).applyQuaternion(z.root.quaternion);
+             const celuj = async () => { T.pose('right', c.clone().addScaledVector(n, 0.3).add(new V.THREE.Vector3(0.05, 0.03, 0)).toArray(), c.clone().add(new V.THREE.Vector3(0.05, 0.03, 0)).toArray()); await T.frames(4); };
+             await celuj();
+             const trafia = !!T.ctrl('right').userData.zdjHit;
+             await T.click('right', 'trigger'); await T.frames(3);
+             const okno = V.okno.mesh.visible && V.okno.obj === z.root;
+             const h1 = await T.oknoClick('okno:zd:tlo');
+             const bezTla = z.u.bezTla.value;
+             const h2 = await T.oknoClick('okno:zd:przezr');
+             const op = z.mat.opacity;
+             const h3 = await T.oknoClick('okno:zd:pin');
+             const pin = z.przypiete;
+             await T.oknoClick('okno:zamknij');
+             // przypięte: grip na zdjęciu go nie rusza
+             const p0 = z.root.position.clone();
+             T.tipAt('right', p0.toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const heldPin = T.ctrl('right').userData.held;
+             const k = T.ctrl('right'), e = k.position.clone();
+             T.tipAt('right', p0.clone().add(new V.THREE.Vector3(0.1, 0, 0)).toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruszonePin = z.root.position.distanceTo(p0);
+             // odepnij i przenieś
+             V.akcjaZdjecia(z, 'pin');
+             T.tipAt('right', p0.toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held;
+             const heldZd = !!(held && held.meshes && held.meshes.length === 1 && held.meshes[0] === z.root);
+             T.tipAt('right', p0.clone().add(new V.THREE.Vector3(0.1, 0, 0)).toArray()); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruszone = z.root.position.distanceTo(p0);
+             await T.click('right', 'b-button');
+             const cofPrzes = z.root.position.distanceTo(p0);
+             // usuń i cofnij
+             V.akcjaZdjecia(z, 'usun'); await T.frames(2);
+             const usun = !V.zdjecia.length && !z.root.parent;
+             await T.click('right', 'b-button');
+             const wrocilo = V.zdjecia.length === 1 && z.root.parent === V.scene;
+             return { trafia, okno, h1, bezTla, h2, op, h3, pin, heldPin: heldPin && heldPin.kind, ruszonePin, heldZd, ruszone, cofPrzes, usun, wrocilo };""".replace("S0 = null; ", ""))
+    check("Wskaż + spust na zdjęciu: okienko (usuń białe tło, przezroczystość, przypnij)",
+          r["trafia"] and r["okno"] and r["h1"] == "okno:zd:tlo" and r["bezTla"] and r["h2"] == "okno:zd:przezr"
+          and abs(r["op"] - 0.7) < 1e-6 and r["h3"] == "okno:zd:pin" and r["pin"], str(r))
+    check("zdjęcie: przypięte nie rusza się, odpięte chwyta grip (B cofa), usuń + B przywraca",
+          r["ruszonePin"] < 1e-6 and r["heldZd"] and abs(r["ruszone"] - 0.1) < 0.01 and r["cofPrzes"] < 1e-6 and r["usun"] and r["wrocilo"], str(r))
     E("V.paletteAction('page:menu'); await T.frames(3);")
     page.screenshot(path=str(OUT / "screenshot_vr_menu.png"))
     page.close()
@@ -1105,7 +1188,10 @@ window.SZ = (() => {
   const S = () => V.szkicownik;
   const frame = () => V.renderer.info.render.frame;
   const Z = {
-    async frames(n = 3) { const f0 = frame(); while (frame() < f0 + n) await new Promise(r => setTimeout(r, 10)); },
+    async frames(n = 3) {                            // render stoi (wyjątek w pętli) → błąd zamiast zawieszenia testu
+      const f0 = frame(), t0 = Date.now();
+      while (frame() < f0 + n) { if (Date.now() - t0 > 15000) throw new Error('render stoi (brak klatek 15 s)'); await new Promise(r => setTimeout(r, 10)); }
+    },
     async czekaj() { await Z.frames(2); while (S().zajety) await new Promise(r => setTimeout(r, 30)); await Z.frames(3); },
     ekran(p) {                                   // punkt świata → piksele okna (PC)
       const v = p.clone().project(S().api.camera);

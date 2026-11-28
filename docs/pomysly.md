@@ -1,11 +1,14 @@
 # Pomysły Roberta na dalsze kroki (zapisane 28.11.2026) — ocena wykonalności
 
 Kierunek: program ma być przejściem **od szkicu na tablecie do animacji procesu zrobionej przez AI** (i z powrotem do modelu STEP do kolejnej iteracji).
-Poniżej każdy pomysł: co dokładnie, czy się da, jak to zrobić i jakie są ryzyka. Nic z tego nie jest jeszcze zrobione.
+Poniżej każdy pomysł: co dokładnie, czy się da, jak to zrobić i jakie są ryzyka.
+**Zrobione:** punkt 1 (v0.4, bez zapisu położeń — przyjdzie z `adnotacje.json`). Następny: manekin (punkt 2), od wersji v0.5.
+
+Ustalenia Roberta (28.11): model od AI do kolejnej iteracji = **uproszczone bryły i gabaryty** (żeby było widać, jak działa proces), bez szczegółów.
 
 ---
 
-## 1. Zdjęcia i szkice z Google Drive w przestrzeni
+## 1. Zdjęcia i szkice z Google Drive w przestrzeni — ZROBIONE (v0.4)
 
 **Co:** pobieram z Drive zdjęcie albo skan szkicu, trzymam je w ręce, powiększam, przypinam (nie da się przesunąć),
 usuwam białe tło (zostają same kreski), ustawiam półprzezroczystość.
