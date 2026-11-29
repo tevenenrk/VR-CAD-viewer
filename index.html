@@ -6,7 +6,7 @@
 <title>CAD VR Viewer</title>
 <link rel="icon" href="data:,">
 <!--
-  CAD VR Viewer v0.4 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
+  CAD VR Viewer v0.5 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
   i w goglach Meta Quest (VR lub AR/passthrough). Jeden plik, bez instalacji.
   Wersje bibliotek są ustawione w importmap poniżej.
 -->
@@ -68,7 +68,7 @@
 </head>
 <body>
 <div id="panel">
-  <h1>CAD VR Viewer <span>v0.4</span></h1>
+  <h1>CAD VR Viewer <span>v0.5</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
     <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
@@ -111,6 +111,7 @@
       <button id="partNoSection" title="Płaszczyzna przekroju nie tnie tej części">Bez przekroju</button>
       <button id="partGroup" title="Zaznacz kilka części z Ctrl i kliknij">Grupuj zaznaczone</button>
       <button id="partUngroup">Rozgrupuj</button>
+      <button id="partManip" title="Jako manekin (wcielenie) tę część chwytasz dłonią albo gripem">Do manipulacji</button>
     </div>
   </div>
   <div id="zdjBox">
@@ -160,6 +161,16 @@
     <label class="row"><input type="checkbox" id="holoBox"> Tryb hologramu (części świecą, projektor pod modelem)</label>
     <p class="small" style="margin-bottom:2px">Rozstrzelenie modelu (części odsuwają się od środka):</p>
     <input type="range" id="explode" min="0" max="200" value="0" step="5">
+  </details>
+  <details id="mkBox"><summary>Manekin (postać człowieka)</summary>
+    <div class="row" style="margin-top:6px">
+      <select id="mkCentyl" title="Wzrost nowego manekina"><option value="5">5 centyl (163 cm)</option><option value="50" selected>50 centyl (175 cm)</option><option value="95">95 centyl (187 cm)</option></select>
+      <button id="mkDodaj">Dodaj manekina</button>
+    </div>
+    <div class="row"><select id="mkLista" title="Wybrany manekin"></select><button id="mkPokaz">Pokaż / ukryj</button><button id="mkUsun">Usuń</button></div>
+    <div class="row"><select id="mkNogi" title="Pozycja nóg"></select><select id="mkRece" title="Ręce"></select><button id="mkObrot">Obróć 45°</button></div>
+    <div class="small">Dłonie, stopy, głowę ustawiasz gripem w goglach (zakładka Manekin). Tam też „Wciel się” — patrzysz oczami manekina,
+      a części oznaczone „Do manipulacji” chwytasz dłonią (kontroler albo własna dłoń).</div>
   </details>
   <details id="cloudBox"><summary>Chmura (Google Drive): <span id="cloudState">niepołączony</span></summary>
     <div class="row" style="margin-top:6px">
@@ -227,6 +238,7 @@ import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-
 import { rysujIkone, tloPanelu, tloPrzycisku } from './ikony.js';
 import { dodajRamke, ustawRysowanieRamki, utworzKropke, ustawKropke, WYGLAD } from './panele3d.js';
 import { TLA, TLA_NET, generujTlo, urlPliku, urlNet } from './tla.js';
+import { Manekin, DlonSledzona, MANEKIN, POZY_NOG, POZY_RAK } from './manekin.js';
 
 // ============================================================================
 // KONFIGURACJA
@@ -348,6 +360,21 @@ const CONFIG = {
   HIGHLIGHT_RGB: 0xff7a00,     // wskazana / wybrana część
   HIGHLIGHT_INTENSITY: 0.55,
   GRAB_RGB: 0x1aa3ff,          // część w zasięgu chwytu / trzymana
+  // Manekin (postać człowieka) i wcielanie się w niego
+  MANEKIN_CENTYL: 50,             // wzrost nowego manekina: 5 / 50 / 95 centyl
+  MANEKIN_ODSTEP_M: 0.5,          // nowy manekin staje tyle obok modelu
+  MANEKIN_UCHWYT_M: 0.07,         // zasięg chwytu uchwytu manekina (dłoń, stopa, miednica, tułów, głowa)
+  WCIEL_PREDKOSC: 1.3,            // chodzenie lewą gałką jako manekin (m/s)
+  WCIEL_OBROT_DEG: 30,            // obrót skokowy prawą gałką
+  DLON_PIESC_ZAMKNIJ: 0.06,       // pięść: średnia odległość czubków palców od środka dłoni (m) — chwyć
+  DLON_PIESC_OTWORZ: 0.075,       // … puść
+  DLON_SZCZYPANIE_ZAMKNIJ: 0.025, // szczypanie: odległość kciuk – wskazujący (m) — chwyć
+  DLON_SZCZYPANIE_OTWORZ: 0.04,   // … puść
+  DLON_ZASIEG_M: 0.05,            // dłonią chwytasz część „do manipulacji” bliżej niż tyle od jej powierzchni
+  KONTROLER_NA_DLON_DEG: [90, 0, 0],   // obrót dłoni manekina względem uchwytu kontrolera (do dostrojenia na goglach)
+  KONTROLER_NA_DLON_POZ: [0, 0, 0.06], // nadgarstek względem środka uchwytu kontrolera (m)
+  PANEL_DLON_POZ: [0, -0.07, -0.17],   // panel nad lewą dłonią przy śledzeniu dłoni (układ nadgarstka, m)
+  PANEL_DLON_PROG: 0.55,          // panel widać, gdy wnętrze lewej dłoni zwrócone jest do oczu (0–1)
   // Zdjęcia i szkice w przestrzeni (z Google Drive albo z dysku)
   ZDJECIE_SZER_M: 0.4,         // szerokość nowego zdjęcia w goglach (m)
   ZDJECIE_ODLEGLOSC_M: 0.7,    // nowe zdjęcie staje tyle przed oczami
@@ -383,7 +410,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -473,6 +500,9 @@ function init() {
   offsetGroup = new THREE.Group();
   pivot.add(offsetGroup);
   scene.add(pivot);
+  manekinRoot = new THREE.Group();             // manekiny: w układzie modelu (Y w górę), skalują się razem z modelem
+  manekinRoot.name = 'Manekiny';
+  offsetGroup.add(manekinRoot);
 
   label = makeTextSprite(1024, 128);
   scene.add(label.sprite);
@@ -1215,6 +1245,9 @@ function showPicked(obj) {
   ui.partNoSection.classList.toggle('primary', selectedMeshes.length > 0 && selectedMeshes.every((m) => m.userData.part && m.userData.part.bezPrzekroju));
   ui.partGroup.disabled = selectedMeshes.length < 2;
   ui.partUngroup.disabled = !selectedMeshes.some((m) => obiektGrupy(m) && obiektGrupy(m).grupa);
+  const czM = (selectedMeshes.length ? selectedMeshes : meshesOf(obj)).filter((m) => m.userData.part);
+  ui.partManip.disabled = !czM.length;
+  ui.partManip.classList.toggle('primary', czM.length > 0 && czM.every((m) => m.userData.part.manipulacja));
   if (p && p.el) { p.el.classList.add('active'); p.el.scrollIntoView({ block: 'nearest' }); }
 }
 
@@ -1314,10 +1347,11 @@ const _hitInfo = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
 const _lc = new THREE.Vector3(), _inv = new THREE.Matrix4(), _ray = new THREE.Ray();
 
 // Części w sferze (center w metrach świata). single = tylko najbliższa.
-function partsInSphere(center, radius, single) {
+function partsInSphere(center, radius, single, filtr) {
   const out = [];
   let best = null, bestD = Infinity;
   for (const m of visibleParts()) {
+    if (filtr && !filtr(m)) continue;
     _inv.copy(m.matrixWorld).invert();
     _lc.copy(center).applyMatrix4(_inv);
     const s = m.matrixWorld.getMaxScaleOnAxis();
@@ -1997,9 +2031,12 @@ function cofnijWpis(u) {
     if (i >= 0) u.list.splice(i, 1);
     u.obj.dispose();
     if (u.obj instanceof Stroke && u.obj.grupa) sprzatnijGrupyCzesci();
-    say(u.obj instanceof Stroke ? 'Cofnięto rysunek' : u.obj instanceof Note ? 'Cofnięto komentarz' : u.obj instanceof Zdjecie ? 'Cofnięto zdjęcie' : 'Cofnięto pomiar');
+    if (u.obj instanceof Manekin) { if (wybranyManekin === u.obj) wybranyManekin = manekiny[manekiny.length - 1] || null; odswiezManekinyPC(); }
+    say(u.obj instanceof Stroke ? 'Cofnięto rysunek' : u.obj instanceof Note ? 'Cofnięto komentarz' : u.obj instanceof Zdjecie ? 'Cofnięto zdjęcie'
+      : u.obj instanceof Manekin ? 'Cofnięto: ' + u.obj.nazwa : 'Cofnięto pomiar');
   } else if (u.type === 'remove') {
     u.objs.forEach((o) => { (o.rodzic || annoRoot).add(o.root); u.list.push(o); });
+    if (u.objs.some((o) => o instanceof Manekin)) { wybranyManekin = u.objs[0]; odswiezManekinyPC(); }
     if (u.objs.some((o) => o instanceof Stroke && o.grupa)) sprzatnijGrupyCzesci();
     say('Cofnięto usunięcie');
   } else if (u.type === 'move') {
@@ -2027,6 +2064,13 @@ function cofnijWpis(u) {
     removeCopies(u.meshes);
     sprzatnijGrupyCzesci();
     say('Cofnięto ' + (u.opis || 'kopię'));
+  } else if (u.type === 'manekin') {             // poza / położenie manekina
+    u.m.ustawStan(u.prev);
+    odswiezManekinyPC();
+    say('Cofnięto: ' + u.m.nazwa);
+  } else if (u.type === 'manip') {
+    u.items.forEach(({ p, prev }) => { p.manipulacja = prev; });
+    say('Cofnięto: do manipulacji');
   } else if (u.type === 'zdjecie') {             // zmiana ustawień zdjęcia (przypięcie, tło, przezroczystość, próg)
     u.obj.ustaw(u.prev);
     say('Cofnięto zmianę zdjęcia');
@@ -2049,8 +2093,8 @@ function cofnijWpis(u) {
 const PAL = { W: 1024, H: 1240, PAD: 28, GAP: 14, TREE_ROWS: 10, LIST_ROWS: 9 };
 const pal = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', msg: '',
               page: 'narzedzia', returnPage: 'narzedzia', menuView: 'glowne', widokView: 'glowne', treeScroll: 0, listScroll: 0 };
-const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', menu: 'Menu' };
-const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', menu: 'menu' };
+const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', menu: 'Menu' };
+const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', menu: 'menu' };
 // Przyciski, które muszą zadziałać w chwili naciśnięcia spustu (przeglądarka wymaga „gestu użytkownika”)
 const GESTURE_IDS = new Set(['xr:vr', 'xr:ar', 'xr:exit', 'kb:system', 'kb:voice']);
 
@@ -2170,6 +2214,32 @@ function layoutPalette() {
     card(916, 168, 'Porządki');
     row(954, 96, [{ id: 'clear:strokes', text: 'Usuń rysunki', icon: 'usun' }, { id: 'clear:measures', text: 'Usuń miary', icon: 'usun' },
                   { id: 'clear:notes', text: 'Usuń komentarze', icon: 'usun' }], IN0, IN1);
+  } else if (pal.page === 'manekin') {
+    const m = wybranyManekin;
+    card(112, 250, 'Manekiny' + (manekiny.length ? ` (${manekiny.length})` : ' — postać człowieka w skali modelu'));
+    row(152, 96, [{ id: 'mk:dodaj', text: 'Dodaj manekina', icon: 'manekin', flex: 1.6, disabled: !!wciel },
+                  ...[5, 50, 95].map((c) => ({ id: 'mk:centyl:' + c, text: `${c} %  ${Math.round(MANEKIN.CENTYLE[c] * 100)} cm`, active: mkStan.centyl === c, flex: 1.05, disabled: !!wciel })),
+                  { id: 'mk:usun', text: 'Usuń', icon: 'usun', disabled: !m || !!wciel, flex: 0.8 }], IN0, IN1);
+    const lista = manekiny.slice(0, 5).map((x, i) => ({ id: 'mk:wybierz:' + i, text: 'M' + (i + 1) + (x.root.visible ? '' : ' (ukryty)'), active: x === m, disabled: !!wciel }));
+    row(260, 86, [...(lista.length ? lista : [{ id: 'noop', kind: 'info', text: 'Brak manekinów', flex: 2 }]),
+                  { id: 'mk:pokaz', text: m && !m.root.visible ? 'Pokaż' : 'Ukryj', icon: m && !m.root.visible ? 'oko' : 'ukryj', disabled: !m || !!wciel, flex: 1.1 }], IN0, IN1);
+    card(376, 150, 'Nogi' + (wciel ? ' (Stoi / Krok = stopy chodzą same)' : ''));
+    row(414, 96, Object.entries(POZY_NOG).map(([k, pz]) => ({ id: 'mk:nogi:' + k, text: pz.nazwa, active: !!m && m.nogi === k, disabled: !m })), IN0, IN1);
+    card(540, 150, 'Ręce i obrót');
+    row(578, 96, [...Object.entries(POZY_RAK).map(([k, t]) => ({ id: 'mk:rece:' + k, text: t, active: !!m && m.rece === k, disabled: !m || !!wciel })),
+                  { id: 'mk:obrot', text: 'Obróć 45°', icon: 'obrot', disabled: !m || !!wciel }], IN0, IN1);
+    card(704, 184, 'Zapamiętane pozycje');
+    const poz = m ? m.pozycje.slice(-4).map((x, k) => ({ id: 'mk:poz:' + (m.pozycje.length - Math.min(4, m.pozycje.length) + k), text: x.nazwa, disabled: !!wciel })) : [];
+    row(742, 86, [{ id: 'mk:zapamietaj', text: 'Zapamiętaj', icon: 'zapisz', disabled: !m || !!wciel, flex: 1.3 }, ...poz,
+                  { id: 'mk:pozusun', text: '', icon: 'usun', disabled: !m || !m.pozycje.length || !!wciel, flex: 0.5 }], IN0, IN1);
+    info(838, wciel ? 'Jesteś manekinem: chwytasz tylko części „Do manipulacji”' : 'Grip na dłoni / stopie / miednicy / tułowiu / głowie = ustaw · B = cofnij', 40, 'left', '#9aa0a6');
+    const nAkt = parts.filter((p) => p.manipulacja).length;
+    card(902, 230, `Wcielenie · części do manipulacji: ${nAkt}`);
+    row(940, 92, wciel ? [{ id: 'mk:wyjdz', text: 'Wyjdź (Y)', icon: 'wyjdz', flex: 1.2 }, { id: 'mk:kalibruj', text: 'Kalibruj: stań prosto', icon: 'skala', flex: 1.6 }]
+                       : [{ id: 'mk:wciel', text: 'Wciel się  ▸', icon: 'gogle', disabled: !m || !renderer.xr.isPresenting, flex: 1.6 },
+                          { id: 'noop', kind: 'info', text: nAkt ? 'Oczy manekina = Twoje oczy' : 'Oznacz części: okienko → Do manipulacji', flex: 2.2 }], IN0, IN1);
+    row(1044, 78, [{ id: 'noop', kind: 'info', text: 'Po wyjściu:', flex: 0.9 },
+                   ...[['zostaw', 'Zostaje'], ['wroc', 'Wraca'], ['nowy', 'Nowy manekin']].map(([k, t]) => ({ id: 'mk:po:' + k, text: t, active: mkStan.poWyjsciu === k }))], IN0, IN1);
   } else if (pal.page === 'drzewo') {
     if (!treeRows.length) info(130, 'Brak modelu — otwórz plik w zakładce Menu.');
     else {
@@ -2182,7 +2252,7 @@ function layoutPalette() {
         B.push({ kind: 'check', id: 'tvis:' + i, checked: r.obj.visible, x, y, w: 70, h: 70 });
         B.push({ kind: 'button', id: 'tghost:' + i, text: '', icon: 'ghost', active: isGhost(r.obj), x: x + 78, y: y + 4, w: 70, h: 62 });
         const gr = r.obj.userData.part && grupaCzesci(r.obj.userData.part);
-        B.push({ kind: 'item', id: 'tsel:' + i, text: (r.isPart ? '' : '▸ ') + r.name + (gr ? `  ⟨${gr.nazwa}⟩` : ''), active: selectedMeshes.includes(r.obj) || selectedObj === r.obj,
+        B.push({ kind: 'item', id: 'tsel:' + i, text: (r.isPart ? '' : '▸ ') + r.name + (gr ? `  ⟨${gr.nazwa}⟩` : '') + (r.obj.userData.part && r.obj.userData.part.manipulacja ? '  [do ręki]' : ''), active: selectedMeshes.includes(r.obj) || selectedObj === r.obj,
                  dim: !isVisibleDeep(r.obj), x: x + 162, y, w: W - P - x - 162, h: 70 });
       }
       listNav(964, 'treeScroll', treeRows.length, PAL.TREE_ROWS);
@@ -2299,6 +2369,8 @@ function footerText() {
   if (pal.page === 'drzewo') return 'Kwadrat – pokaż/ukryj · kółko – półprzezroczysta · nazwa – wybierz';
   if (pal.page === 'czesc') return 'Spust na innej części – wybierz ją · B – cofnij';
   if (pal.page === 'widok') return 'Tło widać w VR (w AR widzisz pokój) · B – cofnij';
+  if (wciel) return 'Y – wyjdź · lewa gałka – chodź · prawa – obrót · A – zrzut';
+  if (pal.page === 'manekin') return 'Grip na dłoni / stopie / miednicy = ustaw manekina · B – cofnij';
   if (pal.page === 'menu') return 'X – ukryj panel · Y – reset pozycji modelu';
   return 'X – ukryj panel · A – zrzut · B – cofnij · Y – reset';
 }
@@ -2436,6 +2508,7 @@ function paletteAction(id) {
   }
   else if (k === 'tool') { S.tool = v; zamknijOkno(); say('Narzędzie: ' + TOOLS[v]); if (v === 'przekroj' && !section.on && cadRoot) setSectionOn(true); }
   else if (k === 'okno') oknoAction(v);
+  else if (k === 'mk') akcjaManekina(v);
   else if (k === 'widok') { pal.widokView = v; pal.listScroll = 0; }
   else if (k === 'tlo') ustawTlo(v);
   else if (k === 'tlonet') ustawTlo('net:' + v);
@@ -2562,8 +2635,23 @@ function placePaletteInFront() {
   pal.mesh.lookAt(_v1);
 }
 
+const M_PANEL_DLON = new THREE.Matrix4().makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, -1, 0));
 function updatePalette() {
   const hand = offHand();
+  const src = hand && hand.userData.inputSource;
+  const wrist = src && src.hand && hand.userData.dlon.joints && hand.userData.dlon.joints.wrist;
+  if (CONFIG.PALETTE_ATTACH === 'hand' && wrist) {   // śledzenie dłoni: panel nad lewą dłonią, gdy jej wnętrze patrzy na Ciebie
+    if (pal.mesh.parent !== wrist) {
+      wrist.add(pal.mesh);
+      pal.mesh.position.fromArray(CONFIG.PANEL_DLON_POZ);
+      pal.mesh.quaternion.setFromRotationMatrix(M_PANEL_DLON);
+    }
+    wrist.updateMatrixWorld(true);
+    const n = new THREE.Vector3(0, -1, 0).transformDirection(wrist.matrixWorld);
+    const doOczu = viewCamera().getWorldPosition(new THREE.Vector3()).sub(wrist.getWorldPosition(new THREE.Vector3())).normalize();
+    pal.mesh.visible = wrist.visible && n.dot(doOczu) > CONFIG.PANEL_DLON_PROG;
+    return;
+  }
   if (CONFIG.PALETTE_ATTACH === 'hand') {
     if (hand && pal.mesh.parent !== hand) {
       hand.add(pal.mesh);
@@ -2612,11 +2700,16 @@ function setupControllers() {
     c.add(ray, tip);
     const kropka = utworzKropke(THREE);
     scene.add(kropka);
+    const dlon = renderer.xr.getHand(i);         // śledzenie dłoni (gdy odłożysz kontrolery)
+    scene.add(dlon);
+    const dlonMesh = new DlonSledzona();         // Twoja dłoń narysowana jak dłoń manekina
+    scene.add(dlonMesh.root);
     c.userData = {
       inputSource: null, handed: 'none', ray, tip, cursor, grabSphere,
       selecting: false, squeezing: false, trigPrev: false, gripPrev: false, prev: {},
       held: null, uiHover: null, uiConsumed: false, activeTool: null, rayHit: null, kropka, uiPunkt: null, uiPanel: null,
       stroke: null, smooth: new THREE.Vector3(), measure: null, grabHover: [], noteHit: null, noteDrag: null, gestureDone: false,
+      dlon, dlonMesh, dlonChwyt: null, wcHeld: null, wcPrev: false, obrotGotowy: true, mkHover: null,
     };
     c.addEventListener('connected', (e) => {
       c.userData.inputSource = e.data;
@@ -2625,6 +2718,8 @@ function setupControllers() {
     });
     c.addEventListener('disconnected', () => {
       endHold(c); toolEnd(c);
+      if (c.userData.wcHeld) { pushUndo({ type: 'move', items: c.userData.wcHeld.undo }); c.userData.wcHeld = null; }
+      c.userData.dlonChwyt = null; c.userData.wcPrev = false; c.userData.dlonMesh.root.visible = false;
       Object.assign(c.userData, { inputSource: null, selecting: false, squeezing: false, trigPrev: false, gripPrev: false, uiHover: null });
     });
     c.addEventListener('selectstart', () => {
@@ -2656,6 +2751,7 @@ function setupControllers() {
     session.addEventListener('visibilitychange', () => { if (session.visibilityState === 'visible') ui.xrKb.blur(); });
   });
   renderer.xr.addEventListener('sessionend', () => {
+    if (wciel) wyjdzZManekina();
     xrMode = null;
     if (pal.page === 'klawiatura') pal.page = pal.returnPage || 'narzedzia';
     for (const c of controllers) { endHold(c); toolEnd(c); c.userData.kropka.visible = false; }
@@ -2715,8 +2811,15 @@ function snapshot(target) {
 }
 
 function beginHold(c) {
+  const mk = manekinUchwytPrzy(tipWorld(c, new THREE.Vector3()));
+  if (mk) {                                     // uchwyt manekina: dłoń / stopa (IK), miednica (cały), tułów, głowa
+    c.userData.held = { kind: 'manekin', m: mk.m, ch: mk.m.chwyc(mk.id), c0inv: c.matrixWorld.clone().invert() };
+    wybranyManekin = mk.m;
+    pulse(c, 0.5, 30);
+    return;
+  }
   if (!cadRoot && !zdjecia.length) return;       // bez modelu da się chwytać tylko zdjęcia
-  const other = controllers.find((o) => o !== c && o.userData.held);
+  const other = controllers.find((o) => o !== c && o.userData.held && o.userData.held.kind !== 'manekin');
   if (other) {                                // druga ręka dołącza: obrót + skala tego, co trzyma pierwsza
     const target = other.userData.held;
     c.userData.held = target;
@@ -2739,6 +2842,12 @@ function endHold(c) {
   const target = c.userData.held;
   if (!target) return;
   c.userData.held = null;
+  if (target.kind === 'manekin') {
+    pushUndo({ type: 'manekin', m: target.m, prev: target.ch.stan0 });
+    target.m.pokazUchwyt(null);
+    odswiezManekinyPC();
+    return;
+  }
   if (twoHand && (twoHand.a === c || twoHand.b === c)) {
     const other = twoHand.a === c ? twoHand.b : twoHand.a;
     twoHand = null;
@@ -2774,6 +2883,13 @@ function applyDelta(t, D) {                   // D: przekształcenie w świecie 
 }
 
 function updateHolds() {
+  for (const c of controllers) {                // manekin: każda ręka osobno (dwie ręce = dwa uchwyty naraz)
+    const t = c.userData.held;
+    if (!t || t.kind !== 'manekin') continue;
+    _mD.multiplyMatrices(c.matrixWorld, t.c0inv);
+    t.m.przeciagnij(t.ch, _mD);
+    t.m.pokazUchwyt(t.ch.id, true);
+  }
   if (twoHand) {
     const { a, b, target, m0, d0, v0, s0 } = twoHand;
     const pa = a.getWorldPosition(_v1), pb = b.getWorldPosition(_v2);
@@ -2788,7 +2904,7 @@ function updateHolds() {
   } else {
     for (const c of controllers) {
       const t = c.userData.held;
-      if (!t) continue;
+      if (!t || t.kind === 'manekin') continue;
       _mD.multiplyMatrices(c.matrixWorld, t.c0inv);
       applyDelta(t, _mD);
     }
@@ -2963,6 +3079,7 @@ function updateCursor(c) {
 // ============================================================================
 function handleXRInput(dt) {
   updatePalette();
+  manekiny.forEach((m) => m.pokazUchwyt(null));
   for (const c of controllers) {
     const u = c.userData, src = u.inputSource;
     if (!src) continue;
@@ -3060,7 +3177,9 @@ function handleXRInput(dt) {
 
     // Co jest w zasięgu chwytu (podświetlenie na niebiesko)
     u.grabHover = [];
-    if (S.grabMode !== 'model' && cadRoot && !u.held) {
+    u.mkHover = u.held ? null : manekinUchwytPrzy(tipWorld(c, _v1));
+    if (u.mkHover) u.mkHover.m.pokazUchwyt(u.mkHover.id, false);
+    if (S.grabMode !== 'model' && cadRoot && !u.held && !u.mkHover) {
       const center = tipWorld(c, _v1);
       u.grabHover = wZasiegu(center);
       u.grabHover.forEach((m) => frameHL.hover.add(m));
@@ -3763,6 +3882,19 @@ function setupUI() {
   ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
+  ui.partManip.addEventListener('click', () => { if (selectedObj) { przelaczManipulacje(selectedMeshes.length ? selectedMeshes : meshesOf(selectedObj)); showPicked(selectedObj); } });
+  // Manekin
+  ui.mkNogi.innerHTML = Object.entries(POZY_NOG).map(([k, p]) => `<option value="${k}">Nogi: ${p.nazwa}</option>`).join('');
+  ui.mkRece.innerHTML = Object.entries(POZY_RAK).map(([k, t]) => `<option value="${k}">Ręce: ${t}</option>`).join('');
+  ui.mkCentyl.addEventListener('change', () => { mkStan.centyl = Number(ui.mkCentyl.value); });
+  ui.mkDodaj.addEventListener('click', () => akcjaManekina('dodaj'));
+  ui.mkLista.addEventListener('change', () => akcjaManekina('wybierz:' + ui.mkLista.value));
+  ui.mkPokaz.addEventListener('click', () => akcjaManekina('pokaz'));
+  ui.mkUsun.addEventListener('click', () => akcjaManekina('usun'));
+  ui.mkNogi.addEventListener('change', () => akcjaManekina('nogi:' + ui.mkNogi.value));
+  ui.mkRece.addEventListener('change', () => akcjaManekina('rece:' + ui.mkRece.value));
+  ui.mkObrot.addEventListener('click', () => akcjaManekina('obrot'));
+  odswiezManekinyPC();
   ui.shotsDownload.addEventListener('click', () => {
     [...ui.shots.querySelectorAll('a[download]')].forEach((a, i) => setTimeout(() => a.click(), i * 400));
   });
@@ -3951,6 +4083,7 @@ function layoutOkno() {
                 { id: 'wiele', text: S.wiele ? 'Zaznaczam wiele' : 'Zaznaczaj wiele', icon: 'wiele', active: !!S.wiele, flex: 1.3 },
                 jednaGrupa || ile < 2 ? { id: 'rozgrupuj', text: 'Rozgrupuj', icon: 'rozgrupuj', disabled: !g }
                                       : { id: 'grupuj', text: `Grupuj (${czesci.length})`, icon: 'grupuj', disabled: czesci.length < 2 },
+                { id: 'manip', text: 'Do manipulacji', icon: 'dlon', active: czesci.length > 0 && czesci.every((m) => m.userData.part.manipulacja), disabled: !czesci.length, flex: 1.3 },
                 { id: 'wiecej', text: 'Więcej', icon: 'menu' }]);
   B.push({ kind: 'info', id: 'noop', x: P, y: 492, w: W - 2 * P, h: 80, color: '#9aa0a6', align: 'center',
            text: S.wiele ? 'Wskazuj kolejne części spustem · Grupuj = jedna grupa' : 'Spust obok modelu – zamknij · B – cofnij' });
@@ -3991,6 +4124,7 @@ function oknoAction(v) {
   if (v === 'hide') { const n = hideObjects(ms.length > 1 ? ms : [o]); zamknijOkno(); say(`Ukryto: ${n > 1 ? n + ' części' : o.name} (B – cofnij)`); }
   else if (v === 'ghost') toggleGhost(o);
   else if (v === 'przekroj') przelaczBezPrzekroju(ms);
+  else if (v === 'manip') przelaczManipulacje(ms);
   else if (v === 'only') treeCommand('only');
   else if (v === 'origcolor') { restoreColors(ms); say('Kolor oryginalny'); }
   else if (v.startsWith('color:')) { paintMeshes(ms, CONFIG.COLORS[Number(v.split(':')[1])]); say('Zmieniono kolor (B – cofnij)'); }
@@ -4211,6 +4345,354 @@ function pokazZdjeciePC(z) {
   ui.zdjPrzezr.textContent = `Krycie ${Math.round(z.przezr * 100)} %`;
   ui.zdjProg.value = String(Math.round(z.prog * 100));
   ui.zdjSkala.value = String(Math.round(z.root.scale.x / z.szer * 100));
+}
+
+// ============================================================================
+// MANEKIN (postać człowieka w skali modelu) I WCIELANIE SIĘ W NIEGO
+// - manekiny są w układzie modelu (manekinRoot w offsetGroup): przy „Na stół” są małe jak model, w skali 1:1 — prawdziwej wielkości,
+// - ustawianie gripem: dłoń / stopa (IK), miednica = cały manekin, tułów = pochylenie, głowa = kierunek patrzenia,
+// - wcielenie: świat w skali 1:1, oczy manekina w miejscu gogli; ręce = kontrolery albo Twoje dłonie (śledzenie dłoni);
+//   chwytasz tylko części oznaczone „Do manipulacji” (grip albo pięść / szczypanie dłonią).
+// ============================================================================
+let manekiny = [], manekinRoot = null, wybranyManekin = null, wciel = null;
+const mkStan = { centyl: CONFIG.MANEKIN_CENTYL, poWyjsciu: 'zostaw' };
+const Q_DLON = {        // staw nadgarstka z WebXR (−Z do palców, +Y grzbiet dłoni) → układ dłoni manekina
+  P: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))),
+  L: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0))),
+};
+const Q_KONTROLER = new THREE.Quaternion().setFromEuler(new THREE.Euler(...CONFIG.KONTROLER_NA_DLON_DEG.map(THREE.MathUtils.degToRad)));
+const czyDoManipulacji = (m) => !!(m.userData.part && m.userData.part.manipulacja);
+
+// ramka widocznych części w układzie manekinów
+function ramkaModeluMk() {
+  if (!cadRoot || !parts.length) return null;
+  manekinRoot.updateMatrixWorld(true);
+  const inv = manekinRoot.matrixWorld.clone().invert(), M = new THREE.Matrix4(), box = new THREE.Box3();
+  for (const m of visibleParts()) {
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.union(m.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld)));
+  }
+  return box.isEmpty() ? null : box;
+}
+
+function dodajManekina(centyl = mkStan.centyl) {
+  if (!cadRoot) {                                 // bez modelu: pusty model w skali 1:1 tam, gdzie stoisz
+    zapewnijCadRoot();
+    pivot.position.set(0, 0, 0); pivot.quaternion.identity(); pivot.scale.setScalar(1);
+    offsetGroup.position.set(0, 0, 0);
+    pivot.updateMatrixWorld(true);
+  }
+  const m = new Manekin({ wzrost: MANEKIN.CENTYLE[centyl] || MANEKIN.CENTYLE[50], nazwa: `Manekin ${manekiny.length + 1} (${centyl} centyl)` });
+  m.centyl = centyl; m.rodzic = manekinRoot;
+  manekinRoot.add(m.root);
+  const box = ramkaModeluMk();
+  if (box) {                                      // obok modelu, na jego podłodze, przodem do modelu
+    const c = box.getCenter(new THREE.Vector3());
+    m.root.position.set(box.max.x + CONFIG.MANEKIN_ODSTEP_M + manekiny.length * 0.6, box.min.y, c.z);
+    m.root.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  } else {                                        // pusty model: 1,6 m przed Tobą, przodem do Ciebie
+    const cam = viewCamera(), oko = cam.getWorldPosition(new THREE.Vector3());
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion())); f.y = 0;
+    if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+    const pkt = oko.clone().addScaledVector(f, 1.6);
+    pkt.y = renderer.xr.isPresenting ? 0 : oko.y - 1.6;
+    m.root.position.copy(manekinRoot.worldToLocal(pkt));
+    m.root.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(f.x, f.z));
+  }
+  m.root.updateMatrixWorld(true);
+  m.rozwiaz();
+  manekiny.push(m);
+  wybranyManekin = m;
+  pushUndo({ type: 'add', obj: m, list: manekiny });
+  say(`${m.nazwa}: grip na dłoni / stopie / miednicy = ustaw (B – cofnij)`);
+  odswiezManekinyPC();
+  return m;
+}
+
+function usunManekina(m) {
+  if (!m) return;
+  const i = manekiny.indexOf(m);
+  if (i < 0) return;
+  manekiny.splice(i, 1);
+  m.root.removeFromParent();
+  pushUndo({ type: 'remove', objs: [m], list: manekiny });
+  wybranyManekin = manekiny[manekiny.length - 1] || null;
+  say(`Usunięto: ${m.nazwa} (B – cofnij)`);
+  odswiezManekinyPC();
+}
+
+// nowy wzrost wybranego manekina: nowa postać w tej samej pozycji i miejscu
+function zmienWzrost(m, centyl) {
+  const n = new Manekin({ wzrost: MANEKIN.CENTYLE[centyl], nazwa: m.nazwa.replace(/\(\d+ centyl\)/, `(${centyl} centyl)`) });
+  n.centyl = centyl; n.rodzic = manekinRoot; n.pozycje = m.pozycje;
+  n.root.position.copy(m.root.position); n.root.quaternion.copy(m.root.quaternion); n.root.visible = m.root.visible;
+  manekinRoot.add(n.root); n.root.updateMatrixWorld(true);
+  n.ustawNogi(m.nogi); n.ustawRece(POZY_RAK[m.rece] ? m.rece : 'luzno');
+  manekiny[manekiny.indexOf(m)] = n;
+  m.root.removeFromParent();
+  pushUndo({ type: 'wiele', items: [{ type: 'remove', objs: [m], list: manekiny }, { type: 'add', obj: n, list: manekiny }] });
+  wybranyManekin = n;
+}
+
+function akcjaManekina(v) {
+  const [k, a] = [v.split(':')[0], v.split(':').slice(1).join(':')];
+  const m = wybranyManekin;
+  const zmien = (fn) => { if (!m) return; pushUndo({ type: 'manekin', m, prev: m.stan() }); fn(); };
+  if (k === 'dodaj') dodajManekina();
+  else if (k === 'centyl') {
+    mkStan.centyl = Number(a);
+    if (ui.mkCentyl) ui.mkCentyl.value = a;
+    if (m && m.centyl !== mkStan.centyl && !wciel) { zmienWzrost(m, mkStan.centyl); say(`${wybranyManekin.nazwa}: wzrost ${Math.round(wybranyManekin.H * 100)} cm (B – cofnij)`); }
+    else say(`Nowe manekiny: ${a} centyl (${Math.round(MANEKIN.CENTYLE[a] * 100)} cm)`);
+  }
+  else if (k === 'wybierz') { wybranyManekin = manekiny[Number(a)] || m; if (wybranyManekin) say('Wybrany: ' + wybranyManekin.nazwa); }
+  else if (k === 'usun') usunManekina(m);
+  else if (k === 'pokaz') zmien(() => { m.root.visible = !m.root.visible; say(m.nazwa + (m.root.visible ? ': widoczny' : ': ukryty')); });
+  else if (k === 'nogi') zmien(() => { m.ustawNogi(a); say(`${m.nazwa}: ${POZY_NOG[a].nazwa}`); });
+  else if (k === 'rece') zmien(() => { m.ustawRece(a); say(`${m.nazwa}: ręce — ${POZY_RAK[a]}`); });
+  else if (k === 'obrot') zmien(() => { m.root.rotateY(Math.PI / 4); m.root.updateMatrixWorld(true); });
+  else if (k === 'zapamietaj' && m) { m.pozycje.push({ nazwa: `Poz. ${m.pozycje.length + 1}`, stan: m.stan() }); say(`${m.nazwa}: zapamiętano pozycję ${m.pozycje.length}`); }
+  else if (k === 'poz' && m && m.pozycje[Number(a)]) zmien(() => { m.ustawStan(m.pozycje[Number(a)].stan); say(`${m.nazwa}: ${m.pozycje[Number(a)].nazwa}`); });
+  else if (k === 'pozusun' && m && m.pozycje.length) { const x = m.pozycje.pop(); say('Usunięto zapamiętaną pozycję: ' + x.nazwa); }
+  else if (k === 'wciel') wcielSie(m);
+  else if (k === 'wyjdz') wyjdzZManekina();
+  else if (k === 'kalibruj') kalibrujWcielenie();
+  else if (k === 'po') { mkStan.poWyjsciu = a; say({ zostaw: 'Po wyjściu manekin zostaje w ostatniej pozycji', wroc: 'Po wyjściu manekin wraca na miejsce', nowy: 'Po wyjściu zostaje nowy manekin w ostatniej pozycji' }[a]); }
+  odswiezManekinyPC();
+}
+
+function manekinUchwytPrzy(p) {
+  let best = null;
+  for (const m of manekiny) {
+    const u = m.uchwytPrzy(p, CONFIG.MANEKIN_UCHWYT_M);
+    if (u && (!best || u.d < best.d)) best = { m, ...u };
+  }
+  return best;
+}
+
+function przelaczManipulacje(ms) {
+  const cz = ms.filter((m) => m.userData.part);
+  if (!cz.length) return;
+  const wl = !cz.every((m) => m.userData.part.manipulacja);
+  pushUndo({ type: 'manip', items: cz.map((m) => ({ p: m.userData.part, prev: !!m.userData.part.manipulacja })) });
+  cz.forEach((m) => { m.userData.part.manipulacja = wl; });
+  say(wl ? `Do manipulacji: ${cz.length > 1 ? cz.length + ' części' : cz[0].name} — jako manekin chwycisz to dłonią` : 'Zwykła część (manekin jej nie chwyci)');
+}
+
+function odswiezManekinyPC() {
+  if (!ui.mkLista) return;
+  const m = wybranyManekin;
+  ui.mkLista.innerHTML = manekiny.length ? manekiny.map((x, i) => `<option value="${i}"${x === m ? ' selected' : ''}>${x.nazwa}${x.root.visible ? '' : ' (ukryty)'}</option>`).join('')
+                                         : '<option value="">— brak manekinów —</option>';
+  for (const el of [ui.mkLista, ui.mkPokaz, ui.mkUsun, ui.mkNogi, ui.mkRece, ui.mkObrot]) el.disabled = !m;
+  if (m) { ui.mkNogi.value = m.nogi; if (POZY_RAK[m.rece]) ui.mkRece.value = m.rece; }
+}
+
+// ---------------------------------------------------------------------------
+// WCIELENIE
+// ---------------------------------------------------------------------------
+const odchylenie = (q) => { const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q); return Math.atan2(-f.x, -f.z); };
+
+// świat w skali 1:1 tak, żeby oczy manekina były w miejscu gogli (i patrzyły w tę samą stronę)
+function ustawSwiatDoOczu(m, hmdP, hmdQ) {
+  const eP = m.pozycjaOka(new THREE.Vector3());
+  manekinRoot.updateMatrixWorld(true);
+  const qMR = manekinRoot.getWorldQuaternion(new THREE.Quaternion());
+  const qG = qMR.invert().multiply(m.k.glowa.getWorldQuaternion(new THREE.Quaternion()));
+  pivot.scale.setScalar(1);
+  pivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), odchylenie(hmdQ) - odchylenie(qG));
+  const v = offsetGroup.position.clone().add(eP).applyQuaternion(pivot.quaternion);
+  pivot.position.copy(hmdP).sub(v);
+  pivot.updateMatrixWorld(true);
+}
+
+function wcielSie(m) {
+  m = m || wybranyManekin;
+  if (!m) { say('Najpierw dodaj manekina'); return; }
+  if (!renderer.xr.isPresenting) { say('Wcielenie działa w goglach (VR / AR)'); return; }
+  releaseAll();
+  controllers.forEach((c) => { toolEnd(c); c.userData.uiConsumed = true; });
+  zamknijOkno();
+  m.root.visible = true;
+  const xrCam = renderer.xr.getCamera();
+  xrCam.updateMatrixWorld(true);
+  wciel = { m, stan0: m.stan(), pivot0: { p: pivot.position.clone(), q: pivot.quaternion.clone(), s: pivot.scale.clone() }, placement: placementMode };
+  ustawSwiatDoOczu(m, xrCam.getWorldPosition(new THREE.Vector3()), xrCam.getWorldQuaternion(new THREE.Quaternion()));
+  m.zacznijWcielenie();
+  wybranyManekin = m;
+  pal.page = 'manekin';
+  S.paletteVisible = false;
+  const n = parts.filter((p) => p.manipulacja).length;
+  showToast(`Jesteś manekinem · części do chwytania: ${n} · Y – wyjdź`);
+  pal.msg = 'Odłóż kontrolery — chwytasz dłonią (pięść albo szczypanie)';
+}
+
+// „stań prosto”: podłoga manekina tak, żeby stojąc miał oczy na wysokości gogli
+function kalibrujWcielenie() {
+  if (!wciel) return;
+  const m = wciel.m, xrCam = renderer.xr.getCamera();
+  const hmdY = xrCam.getWorldPosition(new THREE.Vector3()).y;
+  manekinRoot.updateMatrixWorld(true);
+  const podloga = manekinRoot.localToWorld(new THREE.Vector3(0, m.root.position.y, 0)).y;
+  pivot.position.y += hmdY - m.wysokoscOczuStojac() - podloga;
+  pivot.updateMatrixWorld(true);
+  if (!['stoi', 'krok'].includes(m.nogi)) m.ustawNogi('stoi');
+  say(`Kalibracja: stojąc patrzysz z wysokości oczu manekina (${Math.round(m.wysokoscOczuStojac() * 100)} cm)`);
+}
+
+function wyjdzZManekina() {
+  if (!wciel) return;
+  const { m, stan0, pivot0 } = wciel;
+  for (const c of controllers) {
+    const u = c.userData;
+    if (u.wcHeld) { pushUndo({ type: 'move', items: u.wcHeld.undo }); u.wcHeld = null; }
+    u.dlonChwyt = null; u.wcPrev = false;
+    u.ray.visible = !!u.inputSource && u.inputSource.targetRayMode === 'tracked-pointer';
+  }
+  m.zakonczWcielenie();
+  if (mkStan.poWyjsciu === 'wroc') m.ustawStan(stan0);
+  else if (mkStan.poWyjsciu === 'nowy') {
+    const k = m.kopia(`Manekin ${manekiny.length + 1} (${m.centyl || 50} centyl)`);
+    k.centyl = m.centyl; k.rodzic = manekinRoot;
+    manekinRoot.add(k.root);
+    k.ustawStan(m.stan());
+    manekiny.push(k);
+    m.ustawStan(stan0);
+    pushUndo({ type: 'add', obj: k, list: manekiny });
+    wybranyManekin = k;
+  } else pushUndo({ type: 'manekin', m, prev: stan0 });
+  pivot.position.copy(pivot0.p); pivot.quaternion.copy(pivot0.q); pivot.scale.copy(pivot0.s);
+  pivot.updateMatrixWorld(true);
+  wciel = null;
+  pal.page = 'manekin'; pal.msg = '';
+  S.paletteVisible = true;
+  say({ zostaw: 'Wyszedłeś z manekina — zostaje w ostatniej pozycji', wroc: 'Wyszedłeś z manekina — wrócił na miejsce', nowy: 'Wyszedłeś z manekina — nowy manekin w ostatniej pozycji' }[mkStan.poWyjsciu] + ' (B – cofnij)');
+  odswiezManekinyPC();
+}
+
+// ręka podczas wcielenia: dłoń śledzona albo kontroler → nadgarstek, punkt chwytu, czy chwyta
+function stanRekiWciel(c, i) {
+  const u = c.userData, src = u.inputSource, S = u.handed === 'left' ? 'L' : 'P';
+  if (src.hand) {
+    const j = u.dlon.joints && u.dlon.joints.wrist;
+    const g = DlonSledzona.gest(u.dlon);
+    if (!j || !j.visible || !g) { u.dlonChwyt = null; return null; }
+    if (!u.dlonChwyt) {
+      if (g.piesc < CONFIG.DLON_PIESC_ZAMKNIJ) u.dlonChwyt = 'piesc';
+      else if (g.szczypanie < CONFIG.DLON_SZCZYPANIE_ZAMKNIJ) u.dlonChwyt = 'szczypanie';
+    } else if ((u.dlonChwyt === 'piesc' && g.piesc > CONFIG.DLON_PIESC_OTWORZ) || (u.dlonChwyt === 'szczypanie' && g.szczypanie > CONFIG.DLON_SZCZYPANIE_OTWORZ)) u.dlonChwyt = null;
+    return { S, p: j.getWorldPosition(new THREE.Vector3()), q: j.getWorldQuaternion(new THREE.Quaternion()).multiply(Q_DLON[S]),
+             punkt: u.dlonChwyt === 'szczypanie' ? g.punktSzczypania : g.srodekDloni, chwyta: !!u.dlonChwyt && !u.uiConsumed,
+             rama: j.matrixWorld, sledzona: true, palce: u.dlonChwyt ? 1 : 0.1 };
+  }
+  const grip = grips[i];
+  grip.updateMatrixWorld(true);
+  const gp = src.gamepad, sq = gp && gp.buttons[CONFIG.BTN.GRIP] ? gp.buttons[CONFIG.BTN.GRIP].value : (u.squeezing ? 1 : 0);
+  return { S, p: grip.localToWorld(new THREE.Vector3(...CONFIG.KONTROLER_NA_DLON_POZ)), q: grip.getWorldQuaternion(new THREE.Quaternion()).multiply(Q_KONTROLER),
+           punkt: grip.getWorldPosition(new THREE.Vector3()), chwyta: u.squeezing, rama: grip.matrixWorld, sledzona: false, palce: Math.max(0.15, sq) };
+}
+
+function czesciDoRekiPrzy(p) {
+  if (!cadRoot) return [];
+  const cz = partsInSphere(p, CONFIG.DLON_ZASIEG_M, true, czyDoManipulacji);
+  return cz.length ? rozszerzOGrupy(cz) : [];
+}
+
+function chodzenie(x, y, dt, cam) {
+  if (Math.hypot(x, y) < CONFIG.STICK_DEADZONE) return;
+  const q = cam.getWorldQuaternion(new THREE.Quaternion());
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(q); f.y = 0; f.normalize();
+  const r = new THREE.Vector3(1, 0, 0).applyQuaternion(q); r.y = 0; r.normalize();
+  const v = f.multiplyScalar(-y).addScaledVector(r, x).multiplyScalar(CONFIG.WCIEL_PREDKOSC * dt);
+  pivot.position.sub(v);                          // świat jedzie w przeciwną stronę = idziesz
+  pivot.updateMatrixWorld(true);
+}
+
+function obrotSkokowy(u, x, cam) {
+  if (Math.abs(x) < 0.3) { u.obrotGotowy = true; return; }
+  if (Math.abs(x) < 0.7 || !u.obrotGotowy) return;
+  u.obrotGotowy = false;
+  const P0 = cam.getWorldPosition(new THREE.Vector3()); P0.y = 0;
+  const R = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.sign(x) * THREE.MathUtils.degToRad(CONFIG.WCIEL_OBROT_DEG));
+  pivot.position.sub(P0).applyQuaternion(R).add(P0);
+  pivot.quaternion.premultiply(R);
+  pivot.updateMatrixWorld(true);
+}
+
+function wcielenieXR(dt) {
+  updatePalette();
+  const m = wciel.m, xrCam = renderer.xr.getCamera();
+  const rece = { L: null, P: null }, palce = {};
+  for (let i = 0; i < controllers.length; i++) {
+    const c = controllers[i], u = c.userData, src = u.inputSource;
+    if (!src) continue;
+    const main = isMain(c), gp = src.gamepad;
+    if (!src.hand) {                               // kontrolery: A zrzut, B cofnij, X panel, Y wyjście, gałki = chodzenie / obrót
+      if (buttonPressedEdge(c, CONFIG.BTN.AX)) { if (main) requestScreenshot(); else togglePalette(); }
+      if (buttonPressedEdge(c, CONFIG.BTN.BY)) { if (main) undo(); else { wyjdzZManekina(); return; } }
+      if (gp && gp.axes.length >= 4) { if (main) obrotSkokowy(u, gp.axes[2], xrCam); else chodzenie(gp.axes[2], gp.axes[3], dt, xrCam); }
+    }
+    // promień tylko na panel
+    u.uiHover = null; u.uiPunkt = null; u.uiPanel = null;
+    let rayLen = CONFIG.RAY_LENGTH;
+    if (pal.mesh.visible && pal.mesh.parent !== c && !(src.hand && !main)) {
+      raycaster.setFromXRController(c);
+      raycaster.firstHitOnly = false;
+      const hit = raycaster.intersectObject(pal.mesh, false)[0];
+      if (hit) { u.uiHover = paletteButtonAt(hit.uv); rayLen = hit.distance; u.uiPunkt = hit.point; u.uiPanel = pal.mesh; }
+    }
+    u.ray.visible = !!u.uiPanel;
+    u.ray.scale.z = rayLen;
+    u.ray.material.color.setHex(WYGLAD.PROMIEN_NAD_PANELEM);
+    ustawKropke(u.kropka, u.uiPunkt, u.uiPanel, THREE);
+    u.cursor.visible = false; u.grabSphere.visible = false;
+    const trig = u.selecting;
+    if (trig && !u.trigPrev) {
+      if (u.gestureDone) { u.gestureDone = false; u.uiConsumed = true; }
+      else if (u.uiHover) { paletteAction(u.uiHover); u.uiConsumed = true; pulse(c, 0.3, 20); }
+    }
+    if (!trig && u.trigPrev) u.uiConsumed = false;
+    u.trigPrev = trig;
+    if (!wciel) return;                           // przycisk panelu mógł zakończyć wcielenie
+    // ręka manekina + chwyt części do manipulacji
+    const st = stanRekiWciel(c, i);
+    if (!st) {
+      if (u.wcHeld) { pushUndo({ type: 'move', items: u.wcHeld.undo }); u.wcHeld = null; }
+      u.wcPrev = false;
+      continue;
+    }
+    m.pokazDlon(st.S, !st.sledzona);
+    rece[st.S] = { p: st.p, q: st.q };
+    palce[st.S] = st.palce;
+    if (st.chwyta && !u.wcPrev && !u.wcHeld) {
+      const ms = czesciDoRekiPrzy(st.punkt);
+      if (ms.length) {
+        u.wcHeld = { kind: 'parts', meshes: ms, ramaInv: st.rama.clone().invert(), w0: ms.map((x) => x.matrixWorld.clone()), undo: ms.map((x) => ({ obj: x, prev: localMatrix(x) })) };
+        pulse(c, 0.5, 30);
+      }
+    }
+    if (u.wcHeld) {
+      if (st.chwyta) { applyDelta(u.wcHeld, _mD.multiplyMatrices(st.rama, u.wcHeld.ramaInv)); u.wcHeld.meshes.forEach((x) => frameHL.held.add(x)); }
+      else { pushUndo({ type: 'move', items: u.wcHeld.undo }); u.wcHeld = null; }
+    } else czesciDoRekiPrzy(st.punkt).forEach((x) => frameHL.hover.add(x));
+    u.wcPrev = st.chwyta;
+  }
+  // manekin za goglami i rękami (układ manekinów)
+  manekinRoot.updateMatrixWorld(true);
+  const inv = manekinRoot.matrixWorld.clone().invert();
+  const qInv = manekinRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const lok = (r) => (r ? { p: r.p.clone().applyMatrix4(inv), q: qInv.clone().multiply(r.q) } : null);
+  m.wcielenieKrok({ oko: lok({ p: xrCam.getWorldPosition(new THREE.Vector3()), q: xrCam.getWorldQuaternion(new THREE.Quaternion()) }),
+                    rece: { L: lok(rece.L), P: lok(rece.P) }, palce }, dt);
+  refreshPaletteTexture();
+}
+
+// Twoje dłonie (śledzenie dłoni) rysowane jak dłonie manekina — w każdym trybie gogli
+function aktualizujDlonie() {
+  for (const c of controllers) {
+    const u = c.userData;
+    if (!(u.inputSource && u.inputSource.hand && u.dlonMesh.aktualizuj(u.dlon))) u.dlonMesh.root.visible = false;
+  }
 }
 // ============================================================================
 // TRYB HOLOGRAMU: części jak świecące hologramy (poświata krawędzi, linie skanowania) + projektor pod modelem
@@ -4707,6 +5189,8 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get recentList() { return recentList; }, get szkicownik() { return szkicownik; }, przelaczSzkicownik,
     get pliki() { return pliki; }, zapiszStep, loadFiles, copyParts, hideObjects, selectObject, grupujZaznaczone, rozgrupujZaznaczone,
     get grupyCzesci() { return grupyCzesci; }, get selectedMeshes() { return selectedMeshes; },
+    get manekiny() { return manekiny; }, get wybranyManekin() { return wybranyManekin; }, get wciel() { return wciel; }, get manekinRoot() { return manekinRoot; },
+    get controls() { return controls; }, get camera() { return camera; }, mkStan, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
@@ -4726,7 +5210,9 @@ function tick() {
   if (renderer.xr.isPresenting) {
     scene.updateMatrixWorld();
     if (szk) { pal.mesh.visible = false; szkicownik.wejscieXR(dt); }   // tryb Szkicownik przejmuje kontrolery
+    else if (wciel) wcielenieXR(dt);                                  // jesteś manekinem
     else handleXRInput(dt);
+    aktualizujDlonie();
   } else {
     controls.update();
   }

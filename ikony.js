@@ -160,6 +160,12 @@ const RYSUNKI = {
   wroc: (c) => { strzalka(c, 82, 50, 18, 50, 20); },
   // zdjęcie: ramka z górami i słońcem
   zdjecie: (c) => { prost(c, 10, 20, 80, 60, 6); linia(c, 18, 72, 40, 46, 54, 60, 64, 50, 82, 72); kolo(c, 66, 36, 7, true); },
+  // manekin: głowa, tułów, ręce, nogi
+  manekin: (c) => { kolo(c, 50, 16, 9, true); linia(c, 50, 27, 50, 60); linia(c, 30, 48, 50, 34, 70, 48); linia(c, 50, 60, 36, 88); linia(c, 50, 60, 64, 88); },
+  // dłoń (chwytanie dłonią)
+  dlon: (c) => { c.beginPath(); c.roundRect(30, 46, 42, 40, 10); c.stroke();
+                 for (const x of [36, 47, 58, 69]) linia(c, x, 50, x, x === 36 || x === 69 ? 26 : 16);
+                 linia(c, 30, 64, 16, 48); },
   // pinezka
   przypnij: (c) => { c.beginPath(); c.arc(50, 32, 16, 0, Math.PI * 2); c.fill(); linia(c, 32, 52, 68, 52); linia(c, 50, 52, 50, 90); },
   // usuń białe tło: szachownica (przezroczystość) + kreska szkicu
