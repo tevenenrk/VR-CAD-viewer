@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -1144,6 +1144,230 @@ def test_xr_menu(browser):
     check("VR menu: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
+def test_manekin(browser):
+    print("\n=== CZĘŚĆ 7: MANEKIN I WCIELENIE (emulator: kontrolery i śledzenie dłoni) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    ctx.add_init_script(script=IWER_INIT)
+    GoogleMock().install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    # PC: dodaj manekina, pozycja nóg z listy
+    page.evaluate("document.getElementById('mkBox').open = true")
+    page.select_option("#mkCentyl", "95")
+    page.click("#mkDodaj")
+    page.select_option("#mkNogi", "siedzi")
+    r = page.evaluate("""(() => { const V = window.__viewer, m = V.manekiny[0];
+        return { n: V.manekiny.length, H: m.H, nogi: m.nogi, opcje: document.getElementById('mkLista').options.length, y: m.cele.miednica.p.y / m.H }; })()""")
+    check("PC: dodaj manekina (95 centyl) i pozycja „Siedzi” z listy", r["n"] == 1 and abs(r["H"] - 1.87) < 1e-6 and r["nogi"] == "siedzi" and abs(r["y"] - 0.30) < 1e-6, str(r))
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    check("PC: Ctrl+Z cofa pozycję i dodanie manekina", page.evaluate("window.__viewer.manekiny.length") == 0)
+    page.select_option("#mkCentyl", "50")
+
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE, dev = window.__xrDevice; {js} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);
+         // uchwyt kontrolera (grip) w punkcie p świata
+         T.gripAt = async (hand, p) => {
+           T.pose(hand, p, [p[0], p[1], p[2] - 1]); await T.frames(3);
+           const g = V.grips[V.controllers.indexOf(T.ctrl(hand))].getWorldPosition(new THREE.Vector3());
+           const q = [2 * p[0] - g.x, 2 * p[1] - g.y, 2 * p[2] - g.z];
+           T.pose(hand, q, [q[0], q[1], q[2] - 1]); await T.frames(3);
+         };
+         T.gogle = async (p) => { dev.position.set(p[0] - T.off.x, p[1] - T.off.y, p[2] - T.off.z); await T.frames(4); };""")
+
+    r = E("""await T.palClick('page:manekin'); const h = await T.palClick('mk:dodaj'); await T.frames(3);
+             const m = V.manekiny[0];
+             const box = new THREE.Box3(); V.parts.forEach(p => box.expandByObject(p.mesh));
+             const stopy = Math.min(m.k.kostkaL.getWorldPosition(new THREE.Vector3()).y, m.k.kostkaP.getWorldPosition(new THREE.Vector3()).y);
+             return { h, n: V.manekiny.length, strona: V.pal.page, dno: box.min.y, stopy, s: V.pivot.scale.x, H: m.H };""")
+    import base64
+    png = E("await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_manekin.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    check("gogle: zakładka Manekin → Dodaj manekina (stoi obok modelu, na jego podłodze)",
+          r["h"] == "mk:dodaj" and r["n"] == 1 and r["strona"] == "manekin" and 0 < r["stopy"] - r["dno"] < 0.06 * r["s"] * 1.75 + 0.01, str(r))
+    r = E("""const m = V.manekiny[0];
+             await T.palClick('mk:nogi:kleczy'); const kl = m.cele.miednica.p.y / m.H;
+             await T.palClick('mk:rece:gora'); await T.frames(2);
+             const gora = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).y > m.k.glowa.getWorldPosition(new THREE.Vector3()).y;
+             await T.click('right', 'b-button'); await T.click('right', 'b-button');
+             return { kl, gora, nogi: m.nogi, rece: m.rece };""")
+    check("pozycje z panelu: klęczy, ręce do góry; B ×2 cofa", abs(r["kl"] - 0.29) < 1e-6 and r["gora"] and r["nogi"] == "stoi" and r["rece"] == "luzno", str(r))
+
+    # grip na dłoni manekina: IK — dłoń idzie za ręką, łokieć się zgina
+    r = E("""const m = V.manekiny[0];
+             const p = m.pozycjaUchwytu('rekaP'), w0 = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3());
+             T.tipAt('right', p.toArray()); await T.frames(3);
+             const hover = T.ctrl('right').userData.mkHover && T.ctrl('right').userData.mkHover.id, znacznik = m.znacznik.visible;
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held && T.ctrl('right').userData.held.kind;
+             const d = 0.04;
+             T.tipAt('right', [p.x, p.y + d, p.z - d]); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const w1 = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3());
+             const ruch = w1.clone().sub(w0);
+             const lok = m.k.lokiecP.quaternion.angleTo(new THREE.Quaternion());
+             await T.click('right', 'b-button');
+             const cof = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).distanceTo(w0);
+             // miednica: przesuwa całego manekina
+             const pm = m.pozycjaUchwytu('miednica'), r0 = m.root.position.clone();
+             T.tipAt('right', pm.toArray()); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             T.tipAt('right', [pm.x + 0.05, pm.y, pm.z]); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const przes = m.root.position.distanceTo(r0);
+             await T.click('right', 'b-button');
+             return { hover, znacznik, held, ruch: ruch.toArray(), lok, cof, przes, cofM: m.root.position.distanceTo(r0) };""")
+    check("grip na dłoni manekina: znacznik, dłoń idzie za kontrolerem (IK), łokieć zgięty",
+          r["hover"] == "rekaP" and r["znacznik"] and r["held"] == "manekin" and abs(r["ruch"][1] - 0.04) < 0.01 and abs(r["ruch"][2] + 0.04) < 0.01 and r["lok"] > 0.1, str(r))
+    check("B cofa ruch dłoni; grip na miednicy przesuwa całego manekina (B cofa)", r["cof"] < 1e-4 and r["przes"] > 0.01 and r["cofM"] < 1e-6, str(r))
+
+    # część „do manipulacji” w okienku części
+    r = E("""V.paletteAction('page:narzedzia'); V.paletteAction('tool:wskaz'); V.paletteAction('grab:czesc'); await T.frames(2);
+             await T.wskaz('Wspornik_L');
+             const h = await T.oknoClick('okno:manip');
+             const man = !!T.part('Wspornik_L').userData.part.manipulacja;
+             await T.oknoClick('okno:zamknij');
+             return { h, man, inne: !!T.part('Plyta_bazowa').userData.part.manipulacja };""")
+    check("okienko części: „Do manipulacji”", r["h"] == "okno:manip" and r["man"] and not r["inne"], str(r))
+
+    # wcielenie
+    r = E("""V.paletteAction('page:manekin'); await T.frames(2);
+             await T.gogle([0, 1.6, 0]);
+             window.__skala0 = V.pivot.scale.x;
+             V.manekiny[0].root.position.y -= 0.9 / V.pivot.scale.x;   // model jak na stole: manekin stoi 90 cm niżej (części w zasięgu rąk)
+             V.manekiny[0].root.updateMatrixWorld(true);
+             const h = await T.palClick('mk:wciel'); await T.frames(4);
+             const m = V.manekiny[0], cam = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             return { h, wciel: !!V.wciel, s: V.pivot.scale.x, oko: m.oko.getWorldPosition(new THREE.Vector3()).distanceTo(cam), glowa: m.glowaGrupa.visible, panel: V.pal.mesh.visible };""")
+    check("Wciel się: skala 1:1, oczy manekina w miejscu gogli, głowa schowana, panel schowany",
+          r["h"] == "mk:wciel" and r["wciel"] and abs(r["s"] - 1) < 1e-9 and r["oko"] < 0.05 and not r["glowa"] and not r["panel"], str(r))
+    r = E("""const m = V.manekiny[0];
+             const c0 = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             for (let k = 1; k <= 20; k++) await T.gogle([c0.x, c0.y, c0.z - 0.03 * k]);
+             await T.frames(30);
+             const cam = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             const oko = m.oko.getWorldPosition(new THREE.Vector3()).distanceTo(cam);
+             const st = (m.k.kostkaL.getWorldPosition(new THREE.Vector3()).z + m.k.kostkaP.getWorldPosition(new THREE.Vector3()).z) / 2;
+             // lewa gałka do przodu: świat jedzie do tyłu
+             const p0 = V.pivot.position.clone();
+             dev.controllers.left.updateAxes('thumbstick', 0, -1); await T.frames(20); dev.controllers.left.updateAxes('thumbstick', 0, 0); await T.frames(2);
+             const jazda = V.pivot.position.clone().sub(p0);
+             // prawa gałka w prawo: obrót skokowy 30°
+             const q0 = V.pivot.quaternion.clone();
+             dev.controllers.right.updateAxes('thumbstick', 1, 0); await T.frames(4); dev.controllers.right.updateAxes('thumbstick', 0, 0); await T.frames(3);
+             const obrot = THREE.MathUtils.radToDeg(V.pivot.quaternion.angleTo(q0));
+             return { oko, st, kam: cam.z, jazda: jazda.toArray(), obrot };""")
+    check("wcielenie: idziesz 60 cm — manekin idzie za Tobą (oczy przy goglach, stopy przestawione)",
+          r["oko"] < 0.06 and abs(r["st"] - r["kam"]) < 0.2, str(r))
+    check("wcielenie: lewa gałka = chodzenie, prawa = obrót skokowy 30°", r["jazda"][2] > 0.05 and abs(r["obrot"] - 30) < 0.5, str(r))
+
+    # chwyt kontrolerem: tylko część do manipulacji
+    r = E("""const m = V.manekiny[0];
+             let cel = T.centerOf('Wspornik_L');
+             const oczy = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             await T.gogle([cel.x - 0.1, cel.y + 0.6, cel.z + 0.35]); await T.frames(40);   // podejdź do części i lekko kucnij
+             cel = T.centerOf('Wspornik_L');
+             const inna = T.centerOf('Plyta_bazowa');
+             await T.gripAt('right', inna.toArray());
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const inn = !!T.ctrl('right').userData.wcHeld;
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             await T.gripAt('right', cel.toArray());
+             const dl = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).distanceTo(V.grips[V.controllers.indexOf(T.ctrl('right'))].localToWorld(new THREE.Vector3(...V.CONFIG.KONTROLER_NA_DLON_POZ)));
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.wcHeld, nazwy = held ? held.meshes.map(x => x.name) : [];
+             const p0 = T.part('Wspornik_L').getWorldPosition(new THREE.Vector3());
+             await T.gripAt('right', [cel.x + 0.1, cel.y, cel.z]);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruch = T.part('Wspornik_L').getWorldPosition(new THREE.Vector3()).sub(p0).length();
+             const palce = m.palce.P;
+             await T.click('right', 'b-button');
+             const cof = T.part('Wspornik_L').getWorldPosition(new THREE.Vector3()).sub(p0).length();
+             const r3 = (v) => v.toArray().map(x => +x.toFixed(3));
+             return { inn, nazwy, ruch, dl, cof, palce, dbg: { bark: r3(m.k.barkP.getWorldPosition(new THREE.Vector3())), oko: r3(m.oko.getWorldPosition(new THREE.Vector3())),
+                      kam: r3(V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3())), cel: r3(cel), miednica: r3(m.k.miednica.getWorldPosition(new THREE.Vector3())), nogi: m.nogi } };""")
+    check("wcielenie + kontroler: dłoń manekina przy kontrolerze; grip chwyta TYLKO część do manipulacji",
+          r["dl"] < 0.06 and not r["inn"] and r["nazwy"] == ["Wspornik_L"] and abs(r["ruch"] - 0.1) < 0.01 and r["cof"] < 1e-6, str(r))
+
+    # śledzenie dłoni: odkładasz kontrolery
+    r = E("""dev.primaryInputMode = 'hand';
+             for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && c.userData.inputSource.hand); k++) await T.frames(2);
+             const R = dev.hands.right, L = dev.hands.left, o = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             R.position.set(o.x + 0.2 - T.off.x, o.y - 0.4 - T.off.y, o.z - 0.35 - T.off.z); L.position.set(o.x - 0.2 - T.off.x, o.y - 0.4 - T.off.y, o.z - 0.35 - T.off.z);
+             await T.frames(6);
+             const m = V.manekiny[0], u = T.ctrl('right').userData;
+             const wrist = u.dlon.joints.wrist.getWorldPosition(new THREE.Vector3());
+             return { dlonie: V.controllers.map(c => !!(c.userData.inputSource && c.userData.inputSource.hand)), widac: u.dlonMesh.root.visible,
+                      manekinDlon: m.dlonie.P.grupa.visible, nadg: m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).distanceTo(wrist) };""")
+    check("śledzenie dłoni: Twoja dłoń jak dłoń manekina, nadgarstek manekina w Twoim nadgarstku",
+          r["dlonie"] == [True, True] and r["widac"] and not r["manekinDlon"] and r["nadg"] < 0.01, str(r))
+    r = E("""const R = dev.hands.right, u = T.ctrl('right').userData;
+             const cel = T.centerOf('Wspornik_L');
+             // szczypanie w punkcie części: przesuń dłoń tak, żeby punkt szczypania był w środku części
+             R.updatePinchValue(1); await T.frames(4);
+             for (let k = 0; k < 3; k++) {
+               const g = V.Manekin && window.__viewer && null;
+               const j = u.dlon.joints, pk = j['thumb-tip'].getWorldPosition(new THREE.Vector3()).lerp(j['index-finger-tip'].getWorldPosition(new THREE.Vector3()), 0.5);
+               const d = cel.clone().sub(pk);
+               R.position.set(R.position.x + d.x, R.position.y + d.y, R.position.z + d.z); await T.frames(3);
+             }
+             R.updatePinchValue(0); await T.frames(4);
+             const otw = u.dlonChwyt;
+             R.updatePinchValue(1); await T.frames(4);
+             const tryb = u.dlonChwyt, held = u.wcHeld ? u.wcHeld.meshes.map(x => x.name) : [];
+             const p0 = T.part('Wspornik_L').getWorldPosition(new THREE.Vector3());
+             R.position.set(R.position.x, R.position.y + 0.08, R.position.z); await T.frames(4);
+             R.updatePinchValue(0); await T.frames(4);
+             const ruch = T.part('Wspornik_L').getWorldPosition(new THREE.Vector3()).sub(p0).toArray();
+             return { otw, tryb, held, ruch, puszczone: !u.wcHeld };""")
+    check("dłoń: szczypanie chwyta część do manipulacji, ruch dłoni ją przesuwa, otwarcie puszcza",
+          r["otw"] is None and r["tryb"] == "szczypanie" and r["held"] == ["Wspornik_L"] and abs(r["ruch"][1] - 0.08) < 0.01 and r["puszczone"], str(r))
+    # panel nad lewą dłonią, gdy jej wnętrze patrzy na Ciebie
+    r = E("""const L = dev.hands.left, u = T.ctrl('left').userData;
+             const kat = [];
+             let widac = false, rodzic = false;
+             for (const ex of [0, 90, 180, 270]) for (const ez of [0, 90, 180, 270]) {
+               const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(ex), 0, THREE.MathUtils.degToRad(ez)));
+               L.quaternion.set(q.x, q.y, q.z, q.w); await T.frames(3);
+               if (V.pal.mesh.visible) { widac = true; rodzic = V.pal.mesh.parent === u.dlon.joints.wrist; kat.push([ex, ez]); }
+             }
+             return { widac, rodzic, ile: kat.length };""")
+    check("śledzenie dłoni: panel pojawia się nad lewą dłonią zwróconą do oczu (i tylko wtedy)", r["widac"] and r["rodzic"] and 0 < r["ile"] < 16, str(r))
+    page.screenshot(path=str(OUT / "screenshot_manekin.png"))
+
+    # powrót do kontrolerów i wyjście (Y)
+    r = E("""dev.primaryInputMode = 'controller';
+             for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && !c.userData.inputSource.hand); k++) await T.frames(2);
+             T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(4);
+             const m = V.manekiny[0], r0 = m.root.position.clone();
+             await T.click('left', 'y-button'); await T.frames(3);
+             return { wciel: !!V.wciel, s: V.pivot.scale.x, s0: window.__skala0, glowa: m.glowaGrupa.visible, zostal: m.root.position.distanceTo(r0) < 1e-6, ile: V.manekiny.length, strona: V.pal.page };""")
+    check("Y = wyjście z manekina: model wraca do poprzedniej skali, manekin zostaje w ostatniej pozycji",
+          not r["wciel"] and abs(r["s"] - r["s0"]) < 1e-9 and r["glowa"] and r["zostal"] and r["ile"] == 1 and r["strona"] == "manekin", str(r))
+    r = E("""V.paletteAction('mk:po:nowy'); V.paletteAction('mk:wciel'); await T.frames(4);
+             await T.gogle([0.3, 1.5, -0.2]); await T.frames(10);
+             V.paletteAction('mk:wyjdz'); await T.frames(3);
+             const a = V.manekiny[0], b = V.manekiny[1];
+             const ile = V.manekiny.length;
+             await T.click('right', 'b-button');
+             return { ile, rozne: !!b && a.root.position.distanceTo(b.root.position) > 0.05, poCof: V.manekiny.length };""")
+    check("„Po wyjściu: Nowy manekin” zostawia kopię w ostatniej pozycji (B cofa)", r["ile"] == 2 and r["rozne"] and r["poCof"] == 1, str(r))
+    page.close()
+    ctx.close()
+    check("manekin: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
 def test_szkicownik_browser(browser):
     print("\n=== CZĘŚĆ 4: SZKICOWNIK — wątek geometrii w przeglądarce (OpenCascade WASM z repozytorium) ===")
     errors = []
@@ -1851,7 +2075,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:

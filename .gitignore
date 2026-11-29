@@ -33,6 +33,8 @@ test/screenshot_vr_menu.png
 test/screenshot_przekroj.png
 test/screenshot_tlo.png
 test/screenshot_szk_*.png
+test/screenshot_manekin.png
+test/panel_manekin.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg

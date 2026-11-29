@@ -2,7 +2,8 @@
 
 Kierunek: program ma być przejściem **od szkicu na tablecie do animacji procesu zrobionej przez AI** (i z powrotem do modelu STEP do kolejnej iteracji).
 Poniżej każdy pomysł: co dokładnie, czy się da, jak to zrobić i jakie są ryzyka.
-**Zrobione:** punkt 1 (v0.4, bez zapisu położeń — przyjdzie z `adnotacje.json`). Następny: manekin (punkt 2), od wersji v0.5.
+**Zrobione:** punkt 1 (v0.4, bez zapisu położeń — przyjdzie z `adnotacje.json`); punkt 2 i 2b — manekin i wcielenie (v0.5, pierwsza wersja,
+do sprawdzenia na goglach; dochodzi: dłonie ze śledzenia dłoni chwytają części „do manipulacji”).
 
 Ustalenia Roberta (28.11): model od AI do kolejnej iteracji = **uproszczone bryły i gabaryty** (żeby było widać, jak działa proces), bez szczegółów.
 
@@ -24,7 +25,7 @@ trzeba zmniejszyć (gogle mają limit wielkości tekstury, jak przy tłach). **N
 
 ---
 
-## 2. Manekin (dummy) z ruchomymi stawami
+## 2. Manekin (dummy) z ruchomymi stawami — ZROBIONE (v0.5, pierwsza wersja)
 
 **Co:** gotowa postać człowieka w modelu; chwytam za rękę / nogę / tułów, a ciało układa się naturalnie (stawy z ograniczeniami);
 gotowe ułożenia nóg (stoi, siedzi, klęczy, kuca, krok); kilka manekinów / pozycji do pokazywania i chowania.
@@ -39,7 +40,7 @@ gotowe ułożenia nóg (stoi, siedzi, klęczy, kuca, krok); kilka manekinów / p
 **Ryzyka:** „biologicznie naturalnie” w 100 % wymaga symulacji mięśni / fizyki — tu będzie dobre przybliżenie
 (ograniczenia stawów + IK), czasem trzeba będzie poprawić ręcznie. **Nakład: 2 etapy.**
 
-### 2b. Wcielenie się w manekina
+### 2b. Wcielenie się w manekina — ZROBIONE (v0.5, pierwsza wersja; dłonie ze śledzenia dłoni)
 
 **Co:** wchodzę w manekina — on ma moją głowę i ręce, chodzę gałką; nogi ułożone ręcznie albo z listy;
 w tym trybie mogę chwytać tylko elementy oznaczone wcześniej jako „do manipulacji”; po wyjściu manekin zostaje / wraca / powstaje nowy.
