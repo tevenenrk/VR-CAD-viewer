@@ -1523,6 +1523,38 @@ def test_szkic2d(browser):
     check("szkic 2D: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
+def test_biblioteka(browser):
+    print("\n=== CZĘŚĆ 9: BIBLIOTEKA — szafa narzędziowa (GLB do gogli) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    watch(page, errors)
+    t0 = time.time()
+    page.goto(f"http://localhost:{PORT}/test/index_local.html")
+    page.evaluate("window.__viewer.CONFIG.SZAFA_URL = '../biblioteka/szafa_narzedziowa.glb'")   # kopia strony leży w test/
+    page.click("#btnSzafa")
+    wait_loaded(page)
+    czas = time.time() - t0
+    r = page.evaluate("""(() => { const V = window.__viewer, n = V.parts.map(p => p.name);
+        const kolor = (nazwa) => { const p = V.parts.find(q => q.name === nazwa); return p ? [].concat(p.mesh.material)[0].color.getHex() : null; };
+        return { ile: V.parts.length, status: document.getElementById('status').textContent, wym: V.modelSize.toArray().map(v => Math.round(v * 1000)),
+                 jest: ['DIN 912 M8x40 - imbus 6', 'DIN 933 M14x80 - klucz 22', 'DIN 7984 M10x30 - imbus 7', 'DIN 7991 M5x20 - imbus 3', 'Klucz imbusowy 6 (DIN 911)',
+                        'Klucz plasko-oczkowy 13', 'Wkretak krzyzowy PH2 x 100 - trzonek', 'Kombinerki 180 - szczeki'].filter(x => !n.includes(x)),
+                 ileSrub: n.filter(x => /^DIN \d+ M\d+x\d+/.test(x)).length,
+                 k912: kolor('DIN 912 M8x40 - imbus 6'), k933: kolor('DIN 933 M8x40 - klucz 13') }; })()""")
+    check("szafa narzędziowa GLB: wczytanie w kilka sekund, 256 śrub z nazwami (rozmiar, klucz), narzędzia",
+          czas < 20 and r["ileSrub"] == 256 and not r["jest"] and 250 < r["ile"] < 450 and r["wym"] == [2436, 2018, 320], f"{czas:.1f} s; {r}")
+    check("kolory: DIN 933 ocynk (jasne), DIN 912 czernione", r["k912"] is not None and r["k933"] is not None and (r["k912"] & 0xff) < 0x40 < (r["k933"] & 0xff), str(r))
+    page.set_input_files("#fileAdd", str(ROOT / "biblioteka" / "sruby_DIN933.glb"))
+    page.wait_for_function("window.__viewer.pliki.length === 2", timeout=30000)
+    r = page.evaluate("""(async () => { const V = window.__viewer; const ile = V.parts.length; await V.zapiszStep(false);
+        return { ile, msg: document.getElementById('msg') ? document.getElementById('msg').textContent : '' }; })()""")
+    check("„Dodaj plik” zestawu GLB; zapis STEP z GLB = jasny komunikat", r["ile"] == 332 + 66 and "GLB" in r["msg"], str(r))
+    page.close()
+    ctx.close()
+    check("biblioteka: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
 def test_szkicownik_browser(browser):
     print("\n=== CZĘŚĆ 4: SZKICOWNIK — wątek geometrii w przeglądarce (OpenCascade WASM z repozytorium) ===")
     errors = []
@@ -2230,7 +2262,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_biblioteka, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:

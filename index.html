@@ -71,11 +71,12 @@
   <h1>CAD VR Viewer <span>v0.5</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
-    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
+    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
     <label class="btn" for="fileAdd" title="Dokłada plik do tego, co już jest wczytane">Dodaj plik</label>
+    <button id="btnSzafa" title="Śruby DIN 933 / 912 / 7984 / 7991 M3–M14, klucze, wkrętaki, szczypce (z Shift: dołóż do modelu)">Szafa narzędziowa</button>
     <label class="btn" for="zdjFile" title="Zdjęcie albo szkic (JPG / PNG) jako płytka w przestrzeni">Wstaw zdjęcie</label>
     <input type="file" id="zdjFile" hidden multiple accept="image/*">
-    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
+    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
     <select id="quality" title="Dokładność siatki">
       <option value="niska">Siatka: niska (szybko)</option>
       <option value="srednia" selected>Siatka: średnia</option>
@@ -308,6 +309,7 @@ const CONFIG = {
   OKNO_W_GORE: 0.07,           // i tyle wyżej niż linia od oczu do części (m), żeby jej nie zasłaniało
   ROZSTRZEL_KROK: 0.1,         // rozstrzelenie modelu: części odsuwają się od środka o tyle × swoja odległość od środka (na klik)
   ROZSTRZEL_MAX: 2,
+  SZAFA_URL: 'biblioteka/szafa_narzedziowa.glb',   // przycisk „Szafa narzędziowa” (generator: biblioteka/generuj_szafe.py)
   STL_M_NA_JEDNOSTKE: 0.001,   // STL nie zapisuje jednostek: 1 jednostka pliku = 1 mm
   SZKIC_GRUPA: 'Szkicownik',   // gałąź drzewa z bryłami zatwierdzonymi w Szkicowniku
   ZAPIS_NAZWA_ZLOZENIA: 'Zlozenie', // nazwa złożenia w zapisanym STEP, gdy wczytano kilka plików
@@ -354,7 +356,7 @@ const CONFIG = {
   DRIVE_DEFAULT_FOLDER: 'CAD VR Viewer',  // folder w „Mój dysk”, gdy nie wybrano folderu projektu
   DRIVE_SHOTS_PATH: ['vr', 'screeny'],    // zrzuty: <folder projektu>/vr/screeny
   DRIVE_CAD_FOLDER: 'cad',                // plik otwarty z <projekt>/cad → folder projektu = <projekt>
-  OPEN_EXT: ['step', 'stp', 'iges', 'igs'],
+  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf'],
   NATIVE_EXT: ['sldprt', 'sldasm', 'slddrw'],  // SolidWorks — przeglądarka nie umie ich otworzyć
   RECENT_MAX: 6,               // ile ostatnich plików pamiętać w przeglądarce (do otwarcia z menu w goglach)
 
@@ -421,7 +423,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'btnSzafa', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -601,6 +603,7 @@ function detectFormat(name) {
   if (ext === 'step' || ext === 'stp') return 'step';
   if (ext === 'iges' || ext === 'igs') return 'iges';
   if (ext === 'stl') return 'stl';
+  if (ext === 'glb' || ext === 'gltf') return 'glb';
   return null;
 }
 
@@ -628,13 +631,59 @@ async function parseStl(buffer, name) {
            meshes: [{ name: name.replace(/\.[^.]+$/, ''), color: null, attributes: { position: { array: pos }, normal: g.attributes.normal ? { array: g.attributes.normal.array } : undefined }, index: { array: idx } }] };
 }
 
-async function loadUrl(url) {
+// GLB / glTF (siatki z nazwami i kolorami, np. biblioteka/szafa_narzedziowa.glb) → ten sam układ danych, co wynik OpenCascade.
+// Wczytuje się w sekundy także przy setkach części (STEP z setkami części liczy się w goglach minutami).
+async function parseGlb(buffer) {
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const gltf = await new Promise((ok, zle) => new GLTFLoader().parse(ab, '', ok, zle));
+  gltf.scene.updateMatrixWorld(true);
+  const meshes = [];
+  const nazwa = (o) => {                         // oryginalna nazwa z pliku (wczytywanie zamienia spacje na „_”)
+    const a = gltf.parser.associations.get(o);
+    const n = a && a.nodes !== undefined ? gltf.parser.json.nodes[a.nodes] : null;
+    return (n && n.name) || o.name || '';
+  };
+  const siatka = (o) => {                        // geometria w układzie modelu (metry), indeksy zawsze 32-bitowe
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    const n = g.attributes.position.count;
+    const idx = g.index ? Uint32Array.from(g.index.array) : Uint32Array.from({ length: n }, (_, i) => i);
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    meshes.push({ name: nazwa(o), color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null,
+                  attributes: { position: { array: Float32Array.from(g.attributes.position.array) },
+                                normal: g.attributes.normal ? { array: Float32Array.from(g.attributes.normal.array) } : undefined },
+                  index: { array: idx } });
+    g.dispose();
+    return meshes.length - 1;
+  };
+  const wezel = (o) => {
+    if (o.isMesh) return { name: nazwa(o), meshes: [siatka(o)], children: [] };
+    const w = { name: nazwa(o), meshes: [], children: [] };
+    for (const ch of o.children) {
+      const as = gltf.parser.associations.get(ch);
+      const prymityw = ch.isMesh && !ch.children.length && (!as || as.nodes === undefined);   // siatka z kilkoma kolorami = jedna część
+      if (prymityw) w.meshes.push(siatka(ch));
+      else w.children.push(wezel(ch));
+    }
+    return w;
+  };
+  const root = gltf.scene.children.length === 1 ? wezel(gltf.scene.children[0]) : wezel(gltf.scene);
+  return { success: true, root, meshes };
+}
+
+// szafa narzędziowa z folderu biblioteka/ obok strony (dodaj = dołóż do otwartego modelu)
+function wczytajSzafe(dodaj) {
+  say('Wczytywanie szafy narzędziowej…');
+  return loadUrl(CONFIG.SZAFA_URL, { dodaj });
+}
+
+async function loadUrl(url, opcje = {}) {
   try {
     setStatus('Pobieranie: ' + url);
     const resp = await fetch(url);
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const buf = new Uint8Array(await resp.arrayBuffer());
-    await loadBuffer(buf, decodeURIComponent(url.split('/').pop().split('?')[0]));
+    await loadBuffer(buf, decodeURIComponent(url.split('/').pop().split('?')[0]), undefined, opcje);
   } catch (e) {
     setStatus('Nie udało się pobrać pliku: ' + e.message);
   }
@@ -647,7 +696,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   if (!format) {
     const msg = CONFIG.NATIVE_EXT.includes(extOf(name))
       ? `„${name}” to plik SolidWorksa — przeglądarka nie umie go otworzyć. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`
-      : `„${name}” to nie STEP/IGES/STL. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
+      : `„${name}” to nie STEP/IGES/STL/GLB. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
     setStatus(msg); say(msg);
     return;
   }
@@ -666,7 +715,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   setButtons(false);
   const t0 = performance.now();
   try {
-    const result = format === 'stl' ? await parseStl(buffer, name) : await parseCad(buffer, format, params);
+    const result = format === 'stl' ? await parseStl(buffer, name) : format === 'glb' ? await parseGlb(buffer) : await parseCad(buffer, format, params);
     if (!result || !result.success) throw new Error('plik uszkodzony lub nieobsługiwany');
     if (!dodaj) { modelName = name.replace(/\.[^.]+$/, ''); pliki = []; }
     loadInfo = { name, secs: 0, stats: null };
@@ -2350,7 +2399,8 @@ function layoutPalette() {
     card(112, 250, 'Plik' + (pliki.length > 1 ? ` — złożenie z ${pliki.length} plików` : ''));
     row(152, 98, [{ id: 'menu:drive', text: 'Google Drive', icon: 'chmura' }, { id: 'menu:recent', text: 'Ostatnie', icon: 'plik' },
                   { id: 'menu:zdjecie', text: 'Zdjęcie / szkic', icon: 'zdjecie', disabled: !drive.connected },
-                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 }], IN0, IN1);
+                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 },
+                  { id: 'menu:szafa', text: 'Szafa narzędziowa', icon: 'narzedzia', flex: 1.15 }], IN0, IN1);
     row(262, 86, [{ id: 'otw:zastap', text: 'Otwórz: zastąp', active: !pal.dodawanie }, { id: 'otw:dodaj', text: 'Otwórz: dodaj', active: !!pal.dodawanie },
                   { id: 'zapis:pobierz', text: 'Zapisz STEP', icon: 'zapisz', disabled: !parts.length },
                   { id: 'zapis:drive', text: 'STEP na Drive', icon: 'chmura', disabled: !parts.length || !drive.connected }], IN0, IN1);
@@ -2648,6 +2698,7 @@ function paletteAction(id) {
     else if (v === 'recent') { pal.menuView = 'ostatnie'; pal.listScroll = 0; refreshRecent(); }
     else if (v === 'zdjecie') { browser.tryb = 'obraz'; browser.cel = 'zdjecie'; pal.menuView = 'drive'; pal.listScroll = 0; browserList(); }
     else if (v === 'reload') reloadCurrent();
+    else if (v === 'szafa') { wczytajSzafe(!!pal.dodawanie); pal.page = 'narzedzia'; }
   }
   else if (k === 'up') { ui.upAxis.value = v; applyUpAxis(); say('Góra: ' + v); }
   else if (k === 'qual') { ui.quality.value = v; say('Siatka: ' + v + ' — działa po „Wczytaj ponownie”'); }
@@ -3959,6 +4010,7 @@ function setupUI() {
   ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
+  ui.btnSzafa.addEventListener('click', (e) => wczytajSzafe(e.shiftKey));
   ui.partManip.addEventListener('click', () => { if (selectedObj) { przelaczManipulacje(selectedMeshes.length ? selectedMeshes : meshesOf(selectedObj)); showPicked(selectedObj); } });
   // Manekin
   ui.mkNogi.innerHTML = Object.entries(POZY_NOG).map(([k, p]) => `<option value="${k}">Nogi: ${p.nazwa}</option>`).join('');
@@ -5403,6 +5455,8 @@ async function zapiszStep(naDrive) {
   if (!parts.length) { say('Brak modelu do zapisu'); return null; }
   if (naDrive && !drive.connected) { say('Google Drive niepołączony'); return null; }
   if (zapisTrwa) { say('Zapis już trwa…'); return null; }
+  const glb = pliki.find((f) => f.format === 'glb' && parts.some((p) => p.zr && p.zr.typ === 'plik' && p.zr.plik === f.id && isVisibleDeep(p.mesh)));
+  if (glb) { say(`„${glb.nazwa}” to plik GLB (same siatki, bez brył) — zapis STEP nie jest możliwy. Do CAD użyj pliku STEP (np. biblioteka/szafa_narzedziowa.step).`); return null; }
   zapisTrwa = true;
   try {
     say('Zapis STEP: ładuję geometrię…');
@@ -5415,6 +5469,7 @@ async function zapiszStep(naDrive) {
       const f = pliki.find((x) => x.id === id);
       if (!f) continue;
       if (f.format === 'iges') throw new Error(`„${f.nazwa}”: zapis części z pliku IGES nie jest obsługiwany (zapisz go w CAD jako STEP)`);
+      if (f.format === 'glb') throw new Error(`„${f.nazwa}”: plik GLB to same siatki (bez brył) — zapisz STEP z oryginalnego pliku STEP (np. biblioteka/*.step)`);
       const { jest } = await silnik.wykonaj('mamPlik', { id });
       if (!jest || !f.ramki) {
         say(`Zapis STEP: czytam bryły „${f.nazwa}”…`);

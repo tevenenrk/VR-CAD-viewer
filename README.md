@@ -92,6 +92,18 @@ Próg − / + gdy tło szare), **Krycie** 100 / 70 / 40 %, większe / mniejsze, 
 Zdjęcia z telefonu w formacie HEIC trzeba zapisać jako JPG. Na PC: przycisk „Wstaw zdjęcie” (z dysku), klik w zdjęcie = te same opcje + suwaki progu i wielkości.
 Zdjęcia nie są jeszcze zapamiętywane po zamknięciu programu (przyjdzie z zapisem `adnotacje.json`).
 
+**Szafa narzędziowa (biblioteka elementów standardowych):** przycisk „Szafa narzędziowa” (Menu w goglach, na PC obok „Dodaj plik”;
+w trybie „Otwórz: dodaj” / z Shiftem dokłada szafę do otwartego modelu). Link prosto do szafy: `https://tevenenrk.github.io/VR-CAD-viewer/?model=biblioteka/szafa_narzedziowa.glb`.
+Szafa 2,4 × 2,0 m (najlepiej oglądać w „Skala 1:1”), cztery tablice śrub M3–M14 × L 10–80 mm (co 10 mm):
+DIN 933 (łeb sześciokątny, ocynk), DIN 912 (łeb walcowy z gniazdem, czernione), DIN 7984 (łeb niski z gniazdem), DIN 7991 (łeb stożkowy z gniazdem);
+pod każdą śrubą rozmiar klucza (płaskiego albo imbusowego), z lewej „M8 / imbus 6”, u góry długości. Obok: klucze imbusowe DIN 911 (2–12),
+klucze płasko-oczkowe (5,5–22), wkrętaki płaskie (3–8) i krzyżowe (PH0–PH3), szczypce: kombinerki, półokrągłe, boczne, obcęgi, nastawne.
+Każda śruba i narzędzie to osobna część z nazwą (np. „DIN 912 M8x40 - imbus 6”) — Wskaż pokazuje nazwę, grip chwyta, spust przy trzymaniu = kopia.
+Modele uproszczone (gwint = gładki walec), wymiary łbów i kluczy z tabel DIN (DIN 933: M10 = 17, M12 = 19, M14 = 22).
+Pliki w `biblioteka/`: `*.glb` — do gogli (wczytuje się w sekundę), `szafa_narzedziowa.step` — do SolidWorksa (w goglach wczytuje się ponad minutę).
+Zestawy osobno (`sruby_DIN933.glb` … `narzedzia.glb`, `szafa_korpus.glb`) można dokładać przez „Dodaj plik” / Google Drive.
+Generator: `python biblioteka/generuj_szafe.py` (potrzebne `pip install cadquery`), wszystkie wymiary na górze pliku.
+
 **Szkic 2D na kartce:** narzędzie **Szkic 2D** (zakładka Narzędzia). Wybierz rozmiar (A3 / A2 / A1) i ustawienie
 (pionowo do Ciebie / poziomo jak stół / jak kontroler), spust = kartka staje przy rysiku; celujesz promieniem w część = kartka kładzie się na jej ścianie.
 Rysujesz kulką rysika przy kartce (do 3 cm przed / za nią): **im mocniej wciśnięty spust, tym grubsza i ciemniejsza kreska**.
@@ -168,7 +180,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): szafa narzędziowa (śruby DIN, klucze, wkrętaki, szczypce) w GLB + STEP, wczytywanie plików GLB; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -269,12 +281,13 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `panele3d.js` – wygląd paneli w 3D (ramka, świecąca krawędź, kropka celowania).
 - `manekin.js` – manekin (szkielet, IK, pozycje, wcielenie) i dłonie ze śledzenia dłoni.
 - `kartka.js` – Szkic 2D: kartka z warstwami, rysiki z naciskiem.
+- `biblioteka/` – szafa narzędziowa: `generuj_szafe.py` + `napisy.py` (CadQuery), gotowe pliki `*.glb` i `szafa_narzedziowa.step`.
 - `docs/pomysly.md` – pomysły Roberta na dalsze kroki z oceną wykonalności.
 - `tla.js`, `tla/` – tła 360° (rysowane przez program + 2 zdjęcia, licencje w `tla/LICENCJE.md`).
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (205 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (209 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, szafa narzędziowa GLB, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

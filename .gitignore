@@ -46,3 +46,7 @@ __pycache__/
 .vscode/
 Thumbs.db
 desktop.ini
+
+# --- Wyjątek: własna biblioteka (szafa narzędziowa, generowana przez biblioteka/generuj_szafe.py) ---
+!biblioteka/*.step
+!biblioteka/*.glb
