@@ -40,7 +40,7 @@ Przeglądarka modeli CAD (STEP / IGES / STL, np. eksport z SolidWorksa) w przegl
 | Lewa gałka ↑↓ | wielkość sfery chwytu (tryb Grupa) |
 
 Panel w goglach wisi kilka centymetrów nad lewym kontrolerem (kontroler go nie zasłania); wygląda jak przyrząd: ciemna płyta ze świecącą krawędzią,
-przyciski z ikonami pogrupowane w ramki, podświetlenie przy najechaniu. **Świecąca kropka pokazuje, gdzie celujesz**, a promień zmienia kolor nad panelem. Pięć zakładek:
+przyciski z ikonami pogrupowane w ramki, podświetlenie przy najechaniu. **Świecąca kropka pokazuje, gdzie celujesz**, a promień zmienia kolor nad panelem. Sześć zakładek (szósta: **Pakiet AI**, opis niżej):
 - **Narzędzia** – narzędzie (spust; jest tu też przycisk **Szkicownik**, który przełącza w tryb Szkicownika brył), chwytanie (grip) + „Grupuj zaznaczone / Rozgrupuj / Odznacz”, kolor, rozmiar, przekrój (Włącz / X / Y / Z / Odwróć / Tnij wszystko), zrzut, skala, resety.
 - **Widok** – **tło dookoła** (kafelki z podglądem: Bez tła, Szczyt góry, Kosmos, Niebo, Zachód słońca, Studio, Łąka o świcie, Planeta, „Z internetu ▸”, „Własne zdjęcie (Drive)”, „Obróć tło 45°”), **rozstrzelenie modelu** (− / + / Złóż), usuwanie rysunków / miar / komentarzy.
 - **Drzewo** – drzewo złożenia: kwadrat = pokaż/ukryj, kółko = półprzezroczysta, nazwa = wybierz część (świeci na pomarańczowo), „Pokaż wszystko”, „Tylko wybrana”, „Ukryj wybraną”.
@@ -91,6 +91,16 @@ A przy trzymaniu = ukryj. Wskaż + spust na zdjęciu = okienko: **Przypnij** (gr
 Próg − / + gdy tło szare), **Krycie** 100 / 70 / 40 %, większe / mniejsze, „Do mnie” (obraca do oczu), Usuń. B cofa każdą zmianę.
 Zdjęcia z telefonu w formacie HEIC trzeba zapisać jako JPG. Na PC: przycisk „Wstaw zdjęcie” (z dysku), klik w zdjęcie = te same opcje + suwaki progu i wielkości.
 Zdjęcia nie są jeszcze zapamiętywane po zamknięciu programu (przyjdzie z zapisem `adnotacje.json`).
+
+**Pakiet dla AI:** zakładka **Pakiet AI** (gogle) albo sekcja „Pakiet dla AI” (PC) → „Zacznij pakiet”. Od teraz u góry widać pomarańczowy napis
+„● PAKIET AI” — **A (zrzut) zapisuje zdjęcie TYLKO do pakietu** (pomarańczowy błysk; zwykłe zrzuty się nie zmieniają), razem z położeniem
+i kierunkiem kamery, nazwą części na środku kadru i listą części w kadrze (działa też jako manekin — zdjęcie z jego oczu).
+„Rzuty standardowe” robi 7 rzutów prostokątnych (przód, tył, lewo, prawo, góra, 2 izometrie) na białym tle z podpisem „1 piksel = … mm” i podziałką 100 mm.
+„Napisz / dyktuj” = opis dla AI (klawiatura w goglach, klawiatura Quest albo głos). „Zapisz na Google Drive” tworzy folder
+`<projekt>/vr/pakiety_ai/<nazwa pakietu>/` (bez projektu: `Mój dysk/CAD VR Viewer/vr/pakiety_ai/…`): `zdjecia/`, `rzuty/`, `pakiet.json`
+(kamery, części z wymiarami w mm, grupy), `CZYTAJ_MNIE_AI.md` (opis i czego oczekujemy: analiza, scenariusz ruchu w JSON, uproszczony model jako bryły)
+i opcjonalnie `model/` (plik STEP / STL / GLB). „Pobierz ZIP” — to samo jako jeden plik, bez internetu. **Nic nie idzie do AI samo** —
+folder (albo ZIP) przesyłasz sam do wybranej AI (Claude, Gemini…), np. przeciągając pliki do okna czatu.
 
 **Szafa narzędziowa (biblioteka elementów standardowych):** przycisk „Szafa narzędziowa” (Menu w goglach, na PC obok „Dodaj plik”;
 w trybie „Otwórz: dodaj” / z Shiftem dokłada szafę do otwartego modelu). Link prosto do szafy: `https://tevenenrk.github.io/VR-CAD-viewer/?model=biblioteka/szafa_narzedziowa.glb`.
@@ -180,7 +190,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): szafa narzędziowa (śruby DIN, klucze, wkrętaki, szczypce) w GLB + STEP, wczytywanie plików GLB; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); szafa narzędziowa (śruby DIN, klucze, wkrętaki, szczypce) w GLB + STEP, wczytywanie plików GLB; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -287,7 +297,7 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (209 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, szafa narzędziowa GLB, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (217 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, szafa narzędziowa GLB, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

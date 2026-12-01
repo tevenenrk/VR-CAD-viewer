@@ -36,6 +36,8 @@ test/screenshot_szk_*.png
 test/screenshot_manekin.png
 test/panel_manekin.png
 test/screenshot_szkic2d.png
+test/pakiet_test.zip
+test/panel_pakiet.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg

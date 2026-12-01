@@ -54,7 +54,7 @@ może powodować mdłości — dam też teleport; łokcie z IK czasem „uciekaj
 
 ---
 
-## 3. Tryb „wersja ukończona → pakiet dla AI”
+## 3. Tryb „wersja ukończona → pakiet dla AI” — PAKIET ZROBIONY (v0.5: zapis na Drive / ZIP, bez automatycznej wysyłki; dalej: odtwarzacz animacji i import brył)
 
 **Co:** wchodzę w tryb pakietu; robię własne zdjęcia (zapisuje się, gdzie stałem i na co patrzyłem), program sam robi serię
 standardowych widoków (przód, bok, góra, izometria…); dopisuję komentarz, co ma się dziać; całość idzie do AI (np. Claude).

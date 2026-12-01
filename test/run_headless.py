@@ -76,7 +76,8 @@ FAKE_GIS = """window.google = { accounts: { oauth2: {
   revoke: (t, cb) => cb && cb() } } };"""
 GEMINI_TEXT = "sprawdzić luz na prowadnicy"
 FOLDER = "application/vnd.google-apps.folder"
-CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS"}
+CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
+        "Access-Control-Expose-Headers": "Location"}
 
 class GoogleMock:
     def __init__(self):
@@ -88,7 +89,7 @@ class GoogleMock:
             "x1": {"id": "x1", "name": "notatki.txt", "mimeType": "text/plain", "parents": ["fC"], "size": "10"},
             "p1": {"id": "p1", "name": "panorama.jpg", "mimeType": "image/jpeg", "parents": ["fC"], "size": "137316"},
         }
-        self.uploads, self.gemini, self.n = [], [], 0
+        self.uploads, self.gemini, self.n, self.wznawialne = [], [], 0, {}
 
     def path_of(self, fid):
         names = []
@@ -108,14 +109,26 @@ class GoogleMock:
     def drive(self, route):
         req = route.request
         if req.method == "OPTIONS": return route.fulfill(status=204, headers=CORS)
-        if req.headers.get("authorization") != "Bearer tok-test": return route.fulfill(status=401, body="{}", headers=CORS)
         u = urllib.parse.urlparse(req.url); qs = urllib.parse.parse_qs(u.query)
+        if "upload_id" in qs and req.method == "PUT":       # wysyłka wznawialna: druga część (sam plik, bez logowania)
+            meta = self.wznawialne.pop(qs["upload_id"][0])
+            raw = req.post_data_buffer
+            self.n += 1; fid = f"u{self.n}"
+            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
+            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": raw[:2] == b"\xff\xd8", "dane": raw, "wznawialna": True})
+            return self.ok(route, {"id": fid, "name": meta["name"]})
+        if req.headers.get("authorization") != "Bearer tok-test": return route.fulfill(status=401, body="{}", headers=CORS)
+        if "/upload/drive/v3/files" in u.path and qs.get("uploadType") == ["resumable"]:
+            self.n += 1; uid = f"r{self.n}"
+            self.wznawialne[uid] = json.loads(req.post_data)
+            return route.fulfill(status=200, body="", headers={**CORS, "Location": f"https://www.googleapis.com/upload/drive/v3/files?upload_id={uid}"})
         if "/upload/drive/v3/files" in u.path:
             raw = req.post_data_buffer
             meta = json.loads(re.search(rb"\r\n\r\n(\{.*?\})\r\n--", raw, re.S).group(1))
+            dane = re.search(rb"\}\r\n--[^\r]+\r\nContent-Type: [^\r]+\r\n\r\n(.*)\r\n--[^\r]+--$", raw, re.S)
             self.n += 1; fid = f"u{self.n}"
             self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
-            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": b"\xff\xd8" in raw})
+            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": b"\xff\xd8" in raw, "dane": dane.group(1) if dane else b""})
             return self.ok(route, {"id": fid, "name": meta["name"]})
         m = re.match(r"/drive/v3/files/([^/]+)$", u.path)
         if m and qs.get("alt") == ["media"]:
@@ -1540,7 +1553,7 @@ def test_biblioteka(browser):
         return { ile: V.parts.length, status: document.getElementById('status').textContent, wym: V.modelSize.toArray().map(v => Math.round(v * 1000)),
                  jest: ['DIN 912 M8x40 - imbus 6', 'DIN 933 M14x80 - klucz 22', 'DIN 7984 M10x30 - imbus 7', 'DIN 7991 M5x20 - imbus 3', 'Klucz imbusowy 6 (DIN 911)',
                         'Klucz plasko-oczkowy 13', 'Wkretak krzyzowy PH2 x 100 - trzonek', 'Kombinerki 180 - szczeki'].filter(x => !n.includes(x)),
-                 ileSrub: n.filter(x => /^DIN \d+ M\d+x\d+/.test(x)).length,
+                 ileSrub: n.filter(x => /^DIN \\d+ M\\d+x\\d+/.test(x)).length,
                  k912: kolor('DIN 912 M8x40 - imbus 6'), k933: kolor('DIN 933 M8x40 - klucz 13') }; })()""")
     check("szafa narzędziowa GLB: wczytanie w kilka sekund, 256 śrub z nazwami (rozmiar, klucz), narzędzia",
           czas < 20 and r["ileSrub"] == 256 and not r["jest"] and 250 < r["ile"] < 450 and r["wym"] == [2436, 2018, 320], f"{czas:.1f} s; {r}")
@@ -1553,6 +1566,110 @@ def test_biblioteka(browser):
     page.close()
     ctx.close()
     check("biblioteka: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
+def test_pakiet(browser):
+    print("\n=== CZĘŚĆ 10: PAKIET DLA AI (zdjęcia z kamerą, rzuty, opis → Google Drive / ZIP) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
+    ctx.add_init_script(script=IWER_INIT + """
+      localStorage.setItem('cad-vr-viewer-token', JSON.stringify({ token: 'tok-test', expires: Date.now() + 3600e3 }));
+      localStorage.setItem('cad-vr-viewer-ustawienia', JSON.stringify({ clientId: 'test-client', autoUpload: true }));""")
+    gm = GoogleMock(); gm.install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    # PC: pakiet → ZIP (bez internetu)
+    page.evaluate("document.getElementById('pkBox').open = true")
+    page.click("#pkStart")
+    badge = page.evaluate("getComputedStyle(document.getElementById('pkBadge')).display")
+    page.click("#btnShot")
+    page.wait_for_function("window.__viewer.pakiet.aktywny && window.__viewer.pakiet.aktywny.zdjecia.length === 1", timeout=20000)
+    page.click("#pkWidoki")
+    page.wait_for_function("window.__viewer.pakiet.aktywny.widoki.length === 7", timeout=60000)
+    page.fill("#pkOpis", "Siłownik ma wysunąć wspornik o 50 mm.")
+    zwykle = page.evaluate("window.__viewer.shotCount !== undefined ? window.__viewer.shotCount : document.getElementById('shotCount').textContent")
+    with page.expect_download(timeout=60000) as d:
+        page.click("#pkZip")
+    zp = OUT / "pakiet_test.zip"
+    d.value.save_as(str(zp))
+    import zipfile
+    z = zipfile.ZipFile(zp)
+    nazwy = z.namelist()
+    js = json.loads(z.read([n for n in nazwy if n.endswith("pakiet.json")][0]))
+    md = z.read([n for n in nazwy if n.endswith("CZYTAJ_MNIE_AI.md")][0]).decode("utf-8")
+    zdj = js["zdjecia_uzytkownika"][0]
+    check("PC: tryb pakietu — plakietka, „Zrzut ekranu” idzie TYLKO do pakietu (zwykłe zrzuty bez zmian)",
+          badge == "block" and str(zwykle) in ("0", "") and len(js["zdjecia_uzytkownika"]) == 1, f"{badge} {zwykle}")
+    check("ZIP: zdjęcie + 7 rzutów + pakiet.json + CZYTAJ_MNIE_AI.md + plik modelu",
+          z.testzip() is None and sum(n.endswith(".jpg") for n in nazwy) == 8 and any(n.endswith("rzuty/przod.jpg") for n in nazwy)
+          and any(n.endswith("model/test_zlozenie.step") for n in nazwy), str(nazwy))
+    check("pakiet.json: kamera zdjęcia (mm, kierunek), części z ramkami, opis, rzuty z mm/piksel",
+          zdj["kamera"] and len(zdj["kamera"]["pozycja_mm"]) == 3 and abs(sum(v * v for v in zdj["kamera"]["kierunek_patrzenia"]) - 1) < 1e-3
+          and len(js["czesci"]) == 4 and all(len(c["ramka_mm"]["min"]) == 3 for c in js["czesci"]) and js["opis_od_uzytkownika"].startswith("Siłownik")
+          and all(w["mm_na_piksel"] > 0 for w in js["rzuty_standardowe"]) and "Scenariusz ruchu" in md and "Siłownik" in md,
+          json.dumps({k: js[k] for k in ("opis_od_uzytkownika",)}, ensure_ascii=False) + str(zdj.get("kamera")))
+    # rzut z przodu: model w kadrze (białe tło, ale nie sam biały obraz)
+    import io
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(z.read([n for n in nazwy if n.endswith("rzuty/przod.jpg")][0]))).convert("L")
+        ciemne = sum(im.histogram()[:200]) / (im.width * im.height)
+        rog = im.getpixel((5, 5))
+        check("rzut z przodu: białe tło, model w kadrze", rog > 240 and 0.01 < ciemne < 0.9, f"róg {rog}, ciemne {ciemne:.3f}")
+    except ImportError:
+        pass
+    page.click("#pkAnuluj") if False else page.evaluate("window.__viewer.pakiet.aktywny = null")
+
+    # gogle: zakładka Pakiet AI, A = zdjęcie do pakietu, rzuty, opis, zapis na Drive
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE; {js_} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);""")
+    r = E("""await T.palClick('page:pakiet'); const h = await T.palClick('pk:start'); await T.frames(3);
+             const hud = V.renderer.xr.isPresenting && !!V.pakiet.aktywny;
+             await T.click('right', 'a-button');
+             for (let k = 0; k < 100 && V.pakiet.aktywny.zdjecia.length < 1; k++) await T.frames(2);
+             await T.palClick('pk:widoki');
+             for (let k = 0; k < 300 && V.pakiet.aktywny.widoki.length < 7; k++) await T.frames(2);
+             await T.palClick('pk:opis'); await T.frames(2);
+             const strona = V.pal.page;
+             V.editSetText('Pokaż ruch siłownika.'); V.closeNoteEditor(true); await T.frames(2);
+             return { h, hud, zdj: V.pakiet.aktywny.zdjecia.length, rzuty: V.pakiet.aktywny.widoki.length, strona, opis: V.pakiet.aktywny.komentarz,
+                      nazwa: V.pakiet.aktywny.nazwa, kam: V.pakiet.aktywny.zdjecia[0].kamera };""")
+    png = E("await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_pakiet.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    check("gogle: zakładka Pakiet AI → Zacznij; A = zdjęcie do pakietu (z kamerą); rzuty (7); opis klawiaturą / głosem",
+          r["h"] == "pk:start" and r["hud"] and r["zdj"] == 1 and r["rzuty"] == 7 and r["strona"] == "klawiatura" and r["opis"] == "Pokaż ruch siłownika."
+          and r["kam"] and r["kam"]["rzut"] == "perspektywiczny", str({k: r[k] for k in r if k != "kam"}))
+    przed = len(gm.uploads)
+    E("V.CONFIG.DRIVE_PROSTY_MAX_B = 2000;")           # plik modelu pójdzie wysyłką wznawialną
+    E("await T.palClick('pk:zapisz');")
+    for _ in range(300):
+        if page.evaluate("!window.__viewer.pakiet.zapis && !window.__viewer.pakiet.aktywny"): break
+        page.wait_for_timeout(100)
+    up = gm.uploads[przed:]
+    sciezki = [u["path"] for u in up]
+    pj = next((u for u in up if u["name"] == "pakiet.json"), None)
+    js = json.loads(pj["dane"].decode("utf-8")) if pj else {}
+    model = next((u for u in up if u["name"] == "test_zlozenie.step"), None)
+    pref = f"CAD VR Viewer/vr/pakiety_ai/{r['nazwa']}/"       # model nie z folderu projektu → Mój dysk/CAD VR Viewer
+    check("zapis na Google Drive: folder vr/pakiety_ai/<pakiet>/ z podfolderami zdjecia/ i rzuty/",
+          len(up) == 11 and all(p.startswith(pref) for p in sciezki) and pref + "zdjecia/zdjecie_01.jpg" in sciezki and pref + "rzuty/izometria_2.jpg" in sciezki
+          and pref + "CZYTAJ_MNIE_AI.md" in sciezki, str(sciezki[:4]) + f" … ({len(up)})")
+    check("duży plik modelu wysłany „w kawałkach” (wznawialnie), pakiet.json z opisem; pakiet zamknięty, ostatni zapamiętany",
+          model and model.get("wznawialna") and model["dane"][:3] == b"ISO" and js.get("opis_od_uzytkownika") == "Pokaż ruch siłownika."
+          and page.evaluate("window.__viewer.pakiet.ostatni").endswith(r["nazwa"]), str(model and {k: model[k] for k in ("name", "path")}))
+    page.close()
+    ctx.close()
+    check("pakiet: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
 def test_szkicownik_browser(browser):
@@ -2262,7 +2379,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_biblioteka, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_biblioteka, test_pakiet, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:

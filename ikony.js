@@ -168,6 +168,8 @@ const RYSUNKI = {
                  linia(c, 30, 64, 16, 48); },
   // kartka ze szkicem (Szkic 2D)
   kartka: (c) => { c.beginPath(); c.roundRect(14, 18, 72, 64, 5); c.stroke(); c.beginPath(); c.moveTo(24, 66); c.bezierCurveTo(36, 30, 52, 74, 76, 34); c.stroke(); },
+  // pakiet dla AI: teczka ze strzałką w górę (wysyłka)
+  pakiet: (c) => { c.beginPath(); c.roundRect(12, 34, 76, 54, 6); c.stroke(); linia(c, 36, 34, 40, 22, 60, 22, 64, 34); strzalka(c, 50, 78, 50, 46, 14); },
   // pinezka
   przypnij: (c) => { c.beginPath(); c.arc(50, 32, 16, 0, Math.PI * 2); c.fill(); linia(c, 32, 52, 68, 52); linia(c, 50, 52, 50, 90); },
   // usuń białe tło: szachownica (przezroczystość) + kreska szkicu

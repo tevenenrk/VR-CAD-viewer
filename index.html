@@ -55,6 +55,7 @@
   input[type=range] { width: 100%; }
   input[type=text], input[type=password], textarea { font: inherit; color: var(--fg); background: #15181d; border: 1px solid var(--line); border-radius: 8px; padding: 8px; width: 100%; }
   textarea { min-height: 70px; resize: vertical; }
+  #pkBadge { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #ff8a1f; color: #111; font-weight: 700; padding: 6px 14px; border-radius: 16px; display: none; z-index: 30; }
   #zdjBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #16222a; border: 1px solid #1f5d73; display: none; }
   #noteBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #26241a; border: 1px solid #6b5a1a; display: none; }
   #cloudFiles { margin-top: 6px; font-size: 13px; max-height: 260px; overflow: auto; }
@@ -173,6 +174,16 @@
     <div class="small">Dłonie, stopy, głowę ustawiasz gripem w goglach (zakładka Manekin). Tam też „Wciel się” — patrzysz oczami manekina,
       a części oznaczone „Do manipulacji” chwytasz dłonią (kontroler albo własna dłoń).</div>
   </details>
+  <details id="pkBox"><summary>Pakiet dla AI <span id="pkStan"></span></summary>
+    <div class="small" style="margin-top:6px">Zdjęcia + rzuty + opis + lista części zapisane w folderze na Google Drive (albo ZIP). Nic nie jest wysyłane do AI automatycznie —
+      folder przesyłasz sam do wybranej AI. W trybie pakietu „Zrzut ekranu” trafia TYLKO do pakietu.</div>
+    <div class="row" style="margin-top:6px"><button id="pkStart" class="primary">Zacznij pakiet</button><button id="pkZdjecie">Zdjęcie do pakietu</button><button id="pkWidoki">Widoki standardowe</button></div>
+    <textarea id="pkOpis" placeholder="Opis dla AI: co pokazują zdjęcia, co ma się ruszać, czego oczekujesz…" style="margin-top:6px"></textarea>
+    <label class="row small"><input type="checkbox" id="pkModel" checked> Dołącz plik modelu (STEP / STL / GLB)</label>
+    <div class="row"><button id="pkZapisz">Zapisz na Google Drive</button><button id="pkZip">Pobierz ZIP</button><button id="pkUsunOst">Usuń ostatnie zdjęcie</button><button id="pkAnuluj">Anuluj pakiet</button></div>
+    <div id="pkInfo" class="small"></div>
+  </details>
+  <div id="pkBadge">● PAKIET AI — zdjęcia idą do pakietu</div>
   <details id="cloudBox"><summary>Chmura (Google Drive): <span id="cloudState">niepołączony</span></summary>
     <div class="row" style="margin-top:6px">
       <button id="cloudConnect" class="primary">Połącz z Google Drive</button>
@@ -355,6 +366,11 @@ const CONFIG = {
   DRIVE_SCOPE: 'https://www.googleapis.com/auth/drive',
   DRIVE_DEFAULT_FOLDER: 'CAD VR Viewer',  // folder w „Mój dysk”, gdy nie wybrano folderu projektu
   DRIVE_SHOTS_PATH: ['vr', 'screeny'],    // zrzuty: <folder projektu>/vr/screeny
+  DRIVE_PAKIETY_PATH: ['vr', 'pakiety_ai'],   // pakiety dla AI: <folder projektu>/vr/pakiety_ai/<nazwa pakietu>/
+  DRIVE_PROSTY_MAX_B: 4.5e6,              // większe pliki idą na Drive „w kawałkach” (wysyłka wznawialna)
+  PAKIET_WIDOK_W: 1600, PAKIET_WIDOK_H: 1200,   // widoki standardowe (rzuty) w pakiecie dla AI
+  PAKIET_TLO: 0xffffff,                   // tło widoków standardowych (białe = czytelne dla AI)
+  PAKIET_KOLOR: 0xff8a1f,                 // błysk i napis „PAKIET AI” — widać, że zdjęcie idzie do pakietu
   DRIVE_CAD_FOLDER: 'cad',                // plik otwarty z <projekt>/cad → folder projektu = <projekt>
   OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf'],
   NATIVE_EXT: ['sldprt', 'sldasm', 'slddrw'],  // SolidWorks — przeglądarka nie umie ich otworzyć
@@ -423,7 +439,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'btnSzafa', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'btnSzafa', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -2181,8 +2197,8 @@ function cofnijWpis(u) {
 const PAL = { W: 1024, H: 1240, PAD: 28, GAP: 14, TREE_ROWS: 10, LIST_ROWS: 9 };
 const pal = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', msg: '',
               page: 'narzedzia', returnPage: 'narzedzia', menuView: 'glowne', widokView: 'glowne', treeScroll: 0, listScroll: 0 };
-const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', menu: 'Menu' };
-const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', menu: 'menu' };
+const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', pakiet: 'Pakiet AI', menu: 'Menu' };
+const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', pakiet: 'pakiet', menu: 'menu' };
 // Przyciski, które muszą zadziałać w chwili naciśnięcia spustu (przeglądarka wymaga „gestu użytkownika”)
 const GESTURE_IDS = new Set(['xr:vr', 'xr:ar', 'xr:exit', 'kb:system', 'kb:voice']);
 
@@ -2328,6 +2344,38 @@ function layoutPalette() {
     card(964, 168, '');
     row(990, 112, [{ id: 'k2:nowa', text: 'Nowa kartka', icon: 'kartka', disabled: !k }, { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' },
                    { id: 'k2:gotowe', text: 'Gotowe — jeden element', icon: 'ok', disabled: !k, flex: 1.8 }], IN0, IN1);
+  } else if (pal.page === 'pakiet') {
+    const pk = pakiet.aktywny;
+    if (!pk) {
+      card(112, 300, 'Pakiet dla AI — zapis na Twój Google Drive');
+      info(152, 'Zbierasz zdjęcia, rzuty i opis w jeden folder na Drive.', 40);
+      info(194, 'Nic nie idzie do AI samo — folder przesyłasz sam.', 40);
+      info(236, 'W trybie pakietu A (zrzut) zapisuje zdjęcie TYLKO do pakietu.', 40, 'left', '#ffb15c');
+      row(292, 100, [{ id: 'pk:start', text: 'Zacznij pakiet', icon: 'pakiet', flex: 2 }], IN0, IN1);
+      card(426, 150, 'Ostatni zapisany pakiet');
+      info(466, pakiet.ostatni || '—', 44, 'left', pakiet.ostatni ? '#8be28b' : '#9aa0a6');
+      info(510, 'Folder: ' + pakietCelTekst(), 40, 'left', '#9aa0a6');
+    } else {
+      card(112, 230, 'Pakiet: ' + pk.nazwa);
+      info(150, `Twoje zdjęcia: ${pk.zdjecia.length} · rzuty: ${pk.widoki.length} · opis: ${pk.komentarz ? 'jest' : 'brak'}`, 40, 'left', '#ffb15c');
+      row(200, 124, [{ id: 'pk:zdjecie', text: 'Zdjęcie do pakietu (A)', icon: 'zrzut', flex: 1.5 },
+                     { id: 'pk:widoki', text: pk.widoki.length ? 'Rzuty od nowa' : 'Rzuty standardowe (7)', icon: 'model', flex: 1.5 },
+                     { id: 'pk:usunOst', text: 'Usuń ostatnie', icon: 'usun', disabled: !pk.zdjecia.length }], IN0, IN1);
+      card(356, 250, 'Opis dla AI (co ma zrobić, co się rusza)');
+      const op = pk.komentarz || 'brak opisu — kliknij „Napisz / dyktuj”';
+      info(394, op.slice(0, 58), 40, 'left', pk.komentarz ? '#ffffff' : '#9aa0a6');
+      info(436, op.slice(58, 116), 40, 'left', '#ffffff');
+      row(492, 96, [{ id: 'pk:opis', text: 'Napisz / dyktuj', icon: 'komentarz', flex: 1.6 }, { id: 'pk:opisCzysc', text: 'Wyczyść', icon: 'usun', disabled: !pk.komentarz }], IN0, IN1);
+      card(620, 150, 'Do pakietu dołącz');
+      row(658, 96, [{ id: 'pk:model', text: 'Plik modelu: ' + (pakiet.opcje.model ? 'TAK' : 'NIE'), active: pakiet.opcje.model, disabled: !pliki.length },
+                    { id: 'pk:tlo', text: 'Tło rzutów: ' + (pakiet.opcje.tloBiale ? 'białe' : 'jak w goglach'), active: pakiet.opcje.tloBiale }], IN0, IN1);
+      card(784, 340, 'Zapis');
+      info(822, 'Folder: ' + pakietCelTekst() + '/' + pk.nazwa, 40, 'left', '#9aa0a6');
+      row(868, 108, [{ id: 'pk:zapisz', text: pakiet.zapis ? 'Zapisuję…' : 'Zapisz na Google Drive', icon: 'chmura', disabled: !drive.connected || pakiet.zapis || !(pk.zdjecia.length + pk.widoki.length), flex: 1.8 },
+                     { id: 'pk:zip', text: 'Pobierz ZIP', icon: 'pobierz', disabled: pakiet.zapis || !(pk.zdjecia.length + pk.widoki.length) }], IN0, IN1);
+      info(990, pakiet.status || (drive.connected ? 'Gotowe do zapisu' : 'Google Drive niepołączony — połącz na PC (Chmura) albo pobierz ZIP'), 40, 'left', pakiet.zapis ? '#ffb15c' : '#9aa0a6');
+      row(1040, 80, [{ id: 'pk:anuluj', text: pakiet.anulujT > performance.now() ? 'Na pewno? Kliknij jeszcze raz' : 'Anuluj pakiet', icon: 'anuluj', disabled: pakiet.zapis }], IN0, IN1);
+    }
   } else if (pal.page === 'manekin') {
     const m = wybranyManekin;
     card(112, 250, 'Manekiny' + (manekiny.length ? ` (${manekiny.length})` : ' — postać człowieka w skali modelu'));
@@ -2487,6 +2535,7 @@ function footerText() {
   if (pal.page === 'widok') return 'Tło widać w VR (w AR widzisz pokój) · B – cofnij';
   if (wciel) return 'Y – wyjdź · lewa gałka – chodź · prawa – obrót · A – zrzut';
   if (pal.page === 'manekin') return 'Grip na dłoni / stopie / miednicy = ustaw manekina · B – cofnij';
+  if (pal.page === 'pakiet') return pakiet.aktywny ? 'A = zdjęcie do pakietu (pomarańczowy błysk)' : 'Pakiet = folder na Drive do przesłania AI';
   if (pal.page === 'szkic2d') return 'Rysik (kulka) przy kartce + spust = rysuj · B – cofnij kreskę';
   if (pal.page === 'menu') return 'X – ukryj panel · Y – reset pozycji modelu';
   return 'X – ukryj panel · A – zrzut · B – cofnij · Y – reset';
@@ -2632,6 +2681,7 @@ function paletteAction(id) {
   else if (k === 'k2') akcjaKartki(v);
   else if (k === 'okno') oknoAction(v);
   else if (k === 'mk') akcjaManekina(v);
+  else if (k === 'pk') akcjaPakietu(v);
   else if (k === 'widok') { pal.widokView = v; pal.listScroll = 0; }
   else if (k === 'tlo') ustawTlo(v);
   else if (k === 'tlonet') ustawTlo('net:' + v);
@@ -3464,6 +3514,53 @@ async function enterXR(mode) {
 // ============================================================================
 function requestScreenshot() { shotPending = true; }
 
+// Render sceny z kamery `cam` do JPG (pomocnicze elementy schowane). opcje: tlo (kolor zamiast tła), ukryjSiatke, nakladka(ctx, W, H)
+async function renderujObraz(cam, W, H, opcje = {}) {
+  const hidden = [];
+  const hide = (o) => { if (o && o.visible) { o.visible = false; hidden.push(o); } };
+  hide(toast.sprite); hide(label.sprite);
+  if (blysk) hide(blysk.mesh);
+  if (pakietHud) hide(pakietHud.sprite);
+  if (CONFIG.SHOT_HIDE_CONTROLLERS) {
+    hide(pal.mesh); hide(okno.mesh);
+    controllers.forEach((c) => { hide(c.userData.ray); hide(c.userData.cursor); hide(c.userData.grabSphere); hide(c.userData.kropka); });
+    grips.forEach(hide);
+  }
+  manekiny.forEach((m) => hide(m.znacznik));
+  if (opcje.ukryjSiatke) hide(grid);
+  const bg = scene.background;
+  if (opcje.tlo !== undefined) scene.background = new THREE.Color(opcje.tlo);
+  else if (!bg) scene.background = new THREE.Color(CONFIG.BG_VR);   // AR: obrazu z kamer gogli nie da się zapisać
+  const rt = new THREE.WebGLRenderTarget(W, H, { samples: CONFIG.SHOT_SAMPLES });
+  rt.texture.colorSpace = THREE.SRGBColorSpace;      // sRGB = te same kolory co na ekranie
+  const prevTarget = renderer.getRenderTarget();
+  const xrEnabled = renderer.xr.enabled;
+  renderer.xr.enabled = false;
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, cam);
+  const px = new Uint8Array(W * H * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+  renderer.setRenderTarget(prevTarget);
+  renderer.xr.enabled = xrEnabled;
+  scene.background = bg;
+  hidden.forEach((o) => { o.visible = true; });
+  rt.dispose();
+  const cv = document.createElement('canvas');      // piksele → JPG (wiersze od dołu, więc odwracamy)
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const row = W * 4;
+  for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+  ctx.putImageData(img, 0, 0);
+  if (opcje.nakladka) opcje.nakladka(ctx, W, H);
+  return new Promise((res) => cv.toBlob(res, 'image/jpeg', CONFIG.SHOT_JPEG_QUALITY));
+}
+
+function stempelCzasu(d = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
+}
+
 async function captureScreenshot() {
   try {
     const W = CONFIG.SHOT_WIDTH, H = CONFIG.SHOT_HEIGHT;
@@ -3472,49 +3569,13 @@ async function captureScreenshot() {
     if (xr) renderer.xr.getCamera().matrixWorld.decompose(cam.position, cam.quaternion, _sv);
     else { cam.position.copy(camera.position); cam.quaternion.copy(camera.quaternion); }
     cam.updateMatrixWorld();
-
-    // Ukryj pomocnicze elementy na czas zrzutu
-    const hidden = [];
-    const hide = (o) => { if (o && o.visible) { o.visible = false; hidden.push(o); } };
-    hide(toast.sprite);
-    if (blysk) hide(blysk.mesh);
-    if (CONFIG.SHOT_HIDE_CONTROLLERS) {
-      hide(pal.mesh); hide(okno.mesh);
-      controllers.forEach((c) => { hide(c.userData.ray); hide(c.userData.cursor); hide(c.userData.grabSphere); });
-      grips.forEach(hide);
-    }
-    const bg = scene.background;
-    if (!bg) scene.background = new THREE.Color(CONFIG.BG_VR);   // AR: obrazu z kamer gogli nie da się zapisać
-
-    // Render do bufora poza ekranem (sRGB = te same kolory co na ekranie)
-    const rt = new THREE.WebGLRenderTarget(W, H, { samples: CONFIG.SHOT_SAMPLES });
-    rt.texture.colorSpace = THREE.SRGBColorSpace;
-    const prevTarget = renderer.getRenderTarget();
-    const xrEnabled = renderer.xr.enabled;
-    renderer.xr.enabled = false;
-    renderer.setRenderTarget(rt);
-    renderer.render(scene, cam);
-    const px = new Uint8Array(W * H * 4);
-    renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
-    renderer.setRenderTarget(prevTarget);
-    renderer.xr.enabled = xrEnabled;
-    scene.background = bg;
-    hidden.forEach((o) => { o.visible = true; });
-    rt.dispose();
-    zrobBlysk();                                 // zdjęcie zrobione: błysk, migawka, wibracja
-
-    // Piksele → JPG (wiersze od dołu, więc odwracamy)
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    const ctx = cv.getContext('2d');
-    const img = ctx.createImageData(W, H);
-    const row = W * 4;
-    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
-    ctx.putImageData(img, 0, 0);
-    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', CONFIG.SHOT_JPEG_QUALITY));
-    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
-    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
-    const name = `zrzut_${modelName.replace(/[^\w\-]+/g, '_')}_${stamp}.jpg`;
+    const doPakietu = !!pakiet.aktywny;
+    const blobP = renderujObraz(cam, W, H);
+    zrobBlysk(doPakietu ? CONFIG.PAKIET_KOLOR : 0xffffff);     // zdjęcie zrobione: błysk, migawka, wibracja
+    const blob = await blobP;
+    if (doPakietu) { dodajZdjeciePakietu(cam, blob); return; }   // tryb pakietu: zdjęcie TYLKO do pakietu dla AI
+    const d = new Date();
+    const name = `zrzut_${modelName.replace(/[^\w\-]+/g, '_')}_${stempelCzasu(d)}.jpg`;
     const rec = { name, time: d.getTime(), model: modelName, blob, cloud: '' };
     const count = await shotStore.addShot(rec);
     say(`Zrzut zapisany (${count})` + (settings.autoUpload && drive.connected ? ' — wysyłam do chmury…' : ''));
@@ -3685,6 +3746,18 @@ const drive = {
     return c.id;
   },
   async ensurePath(parent, names) { let id = parent; for (const n of names) id = await this.ensureFolder(n, id); return id; },
+  // duże pliki (np. STEP modelu): wysyłka wznawialna — Drive w jednym zapytaniu przyjmuje tylko małe pliki
+  async uploadDowolny(blob, name, parent, mime) {
+    if (blob.size <= CONFIG.DRIVE_PROSTY_MAX_B) return this.upload(blob, name, parent, mime);
+    const r = await this.req(DRIVE_UPLOAD.replace('uploadType=multipart', 'uploadType=resumable'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime },
+      body: JSON.stringify({ name, parents: [parent], mimeType: mime }) });
+    const gdzie = r.headers.get('Location');
+    if (!gdzie) throw new Error('Drive nie zwrócił adresu wysyłki');
+    const w = await fetch(gdzie, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob });
+    if (!w.ok) throw new Error('HTTP ' + w.status + ' przy wysyłce ' + name);
+    return w.json();
+  },
   async upload(blob, name, parent, mime) {
     const boundary = 'cadvr' + Math.random().toString(36).slice(2);
     const meta = JSON.stringify({ name, parents: [parent], mimeType: mime });
@@ -4011,6 +4084,17 @@ function setupUI() {
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
   ui.btnSzafa.addEventListener('click', (e) => wczytajSzafe(e.shiftKey));
+  // Pakiet dla AI
+  ui.pkStart.addEventListener('click', () => akcjaPakietu('start'));
+  ui.pkZdjecie.addEventListener('click', () => akcjaPakietu('zdjecie'));
+  ui.pkWidoki.addEventListener('click', () => akcjaPakietu('widoki'));
+  ui.pkOpis.addEventListener('input', () => { if (pakiet.aktywny) pakiet.aktywny.komentarz = ui.pkOpis.value; });
+  ui.pkModel.addEventListener('change', () => { pakiet.opcje.model = ui.pkModel.checked; });
+  ui.pkZapisz.addEventListener('click', () => akcjaPakietu('zapisz'));
+  ui.pkZip.addEventListener('click', () => akcjaPakietu('zip'));
+  ui.pkUsunOst.addEventListener('click', () => akcjaPakietu('usunOst'));
+  ui.pkAnuluj.addEventListener('click', () => { if (confirm('Anulować pakiet? Zdjęcia z pakietu przepadną.')) { pakiet.anulujT = performance.now() + 3000; akcjaPakietu('anuluj'); } });
+  odswiezPakietPC();
   ui.partManip.addEventListener('click', () => { if (selectedObj) { przelaczManipulacje(selectedMeshes.length ? selectedMeshes : meshesOf(selectedObj)); showPicked(selectedObj); } });
   // Manekin
   ui.mkNogi.innerHTML = Object.entries(POZY_NOG).map(([k, p]) => `<option value="${k}">Nogi: ${p.nazwa}</option>`).join('');
@@ -5092,6 +5176,341 @@ function aktualizujDlonie() {
     if (!(u.inputSource && u.inputSource.hand && u.dlonMesh.aktualizuj(u.dlon))) u.dlonMesh.root.visible = false;
   }
 }
+
+// ============================================================================
+// PAKIET DLA AI: zdjęcia (z położeniem kamery), rzuty standardowe, opis i lista części → folder na Google Drive albo ZIP.
+// Nic nie jest wysyłane do AI automatycznie — Robert przesyła folder sam do wybranej AI.
+// ============================================================================
+const pakiet = { aktywny: null, ostatni: '', status: '', zapis: false, anulujT: 0, opcje: { model: true, tloBiale: true } };
+let pakietHud = null;
+
+const pakietCelTekst = () => (settings.project ? settings.project.path : 'Mój dysk/' + CONFIG.DRIVE_DEFAULT_FOLDER) + '/' + CONFIG.DRIVE_PAKIETY_PATH.join('/');
+const mm = (v) => v.toArray().map((x) => Math.round(x * 10) / 10);
+const doCadMm = (pSwiat) => { cadRoot.updateMatrixWorld(true); return cadRoot.worldToLocal(pSwiat.clone()).multiplyScalar(1000); };
+const kierDoCad = (dSwiat) => dSwiat.clone().transformDirection(new THREE.Matrix4().copy(cadRoot.matrixWorld).invert()).normalize();
+const r3 = (v) => v.toArray().map((x) => Math.round(x * 1000) / 1000);
+
+function zacznijPakiet() {
+  if (pakiet.aktywny) return;
+  pakiet.aktywny = { nazwa: `pakiet_${(modelName || 'model').replace(/[^\w\-]+/g, '_')}_${stempelCzasu()}`, start: new Date(),
+                     zdjecia: [], widoki: [], komentarz: '' };
+  pakiet.status = '';
+  pal.page = 'pakiet';
+  say('Pakiet dla AI: A = zdjęcie do pakietu (pomarańczowy błysk), potem „Rzuty standardowe” i opis');
+  odswiezPakietPC();
+}
+
+// osie modelu w świecie: góra, przód (do patrzącego), prawo — wg ustawienia „Góra” (SolidWorks Y: przód +Z; Z: przód −Y)
+function osieModelu() {
+  cadRoot.updateMatrixWorld(true);
+  const q = cadRoot.getWorldQuaternion(new THREE.Quaternion());
+  const gora = osGoryCad().applyQuaternion(q).normalize();
+  const przod = (ui.upAxis.value === 'Z' ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, 1)).applyQuaternion(q).normalize();
+  return { gora, przod, prawo: new THREE.Vector3().crossVectors(gora, przod).normalize() };
+}
+
+function czesciWKadrze(cam) {
+  cam.updateMatrixWorld();
+  const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  return visibleParts().filter((m) => {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    return fr.intersectsSphere(m.geometry.boundingSphere.clone().applyMatrix4(m.matrixWorld));
+  }).map((m) => m.name);
+}
+
+// opis słowny położenia kamery względem modelu (do pliku dla AI)
+function opisPolozenia(camPos) {
+  if (!cadRoot || !parts.length) return '';
+  const box = new THREE.Box3(); visibleParts().forEach((m) => box.expandByObject(m));
+  const c = box.getCenter(new THREE.Vector3()), o = osieModelu(), d = camPos.clone().sub(c);
+  const s = cadRoot.matrixWorld.getMaxScaleOnAxis();
+  const f = d.dot(o.przod), r = d.dot(o.prawo), u = d.dot(o.gora), poz = Math.hypot(f, r);
+  const kier = [];
+  if (f > poz * 0.38) kier.push('z przodu'); else if (f < -poz * 0.38) kier.push('z tyłu');
+  if (r > poz * 0.38) kier.push('z prawej'); else if (r < -poz * 0.38) kier.push('z lewej');
+  const kat = Math.round(THREE.MathUtils.radToDeg(Math.atan2(u, poz)));
+  return `${kier.join('-') || 'nad modelem'}, ${kat >= 0 ? 'z góry' : 'z dołu'} ${Math.abs(kat)}°, odległość od środka modelu ${Math.round(d.length() / s * 1000)} mm`;
+}
+
+function dodajZdjeciePakietu(cam, blob) {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  const n = pk.zdjecia.length + 1;
+  const kier = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), gora = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+  let wskazana = null, widoczne = [];
+  if (cadRoot && parts.length) {
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), cam);
+    const traf = pickRay();
+    wskazana = traf ? traf.object.name : null;
+    widoczne = czesciWKadrze(cam);
+  }
+  pk.zdjecia.push({ plik: `zdjecia/zdjecie_${String(n).padStart(2, '0')}.jpg`, blob, czas: new Date().toISOString(),
+    kamera: cadRoot ? { pozycja_mm: mm(doCadMm(cam.getWorldPosition(new THREE.Vector3()))), kierunek_patrzenia: r3(kierDoCad(kier)), gora_obrazu: r3(kierDoCad(gora)),
+                        kat_widzenia_pion_deg: Math.round(cam.fov * 10) / 10, proporcje_obrazu: Math.round(cam.aspect * 1000) / 1000, rzut: 'perspektywiczny' } : null,
+    opis_polozenia: opisPolozenia(cam.getWorldPosition(new THREE.Vector3())), wskazana_czesc: wskazana, czesci_w_kadrze: widoczne.slice(0, 300),
+    wcielony_manekin: wciel ? wciel.m.nazwa : null });
+  say(`Zdjęcie ${n} do pakietu AI` + (wskazana ? ` (na środku: ${wskazana})` : ''));
+  odswiezPakietPC();
+}
+
+// 7 rzutów prostokątnych na białym tle, z podziałką mm / piksel
+async function rzutyStandardowe() {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  if (!cadRoot || !visibleParts().length) { say('Brak widocznego modelu do rzutów'); return; }
+  pakiet.status = 'Robię rzuty…';
+  const W = CONFIG.PAKIET_WIDOK_W, H = CONFIG.PAKIET_WIDOK_H;
+  const box = new THREE.Box3(); visibleParts().forEach((m) => box.expandByObject(m));
+  const c = box.getCenter(new THREE.Vector3()), R = box.getBoundingSphere(new THREE.Sphere()).radius || 1;
+  const o = osieModelu(), s = cadRoot.matrixWorld.getMaxScaleOnAxis();
+  const izo = (a, b, cc) => a.clone().add(b).add(cc).normalize();
+  const lista = [
+    ['przod', 'przód', o.przod, o.gora], ['tyl', 'tył', o.przod.clone().negate(), o.gora],
+    ['lewy', 'z lewej', o.prawo.clone().negate(), o.gora], ['prawy', 'z prawej', o.prawo, o.gora],
+    ['gora', 'z góry', o.gora, o.przod.clone().negate()],
+    ['izometria_1', 'izometria: przód-prawo-góra', izo(o.przod, o.prawo, o.gora), o.gora],
+    ['izometria_2', 'izometria: tył-lewo-góra', izo(o.przod.clone().negate(), o.prawo.clone().negate(), o.gora), o.gora],
+  ];
+  pk.widoki = [];
+  for (const [id, nazwa, dir, goraObr] of lista) {
+    const hh = R * 1.06, hw = hh * W / H;
+    const cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, R * 0.01, R * 10);
+    cam.position.copy(c).addScaledVector(dir, R * 4);
+    cam.up.copy(goraObr);
+    cam.lookAt(c);
+    cam.updateMatrixWorld();
+    const mmNaPx = (2 * hh / H) / s * 1000;
+    const blob = await renderujObraz(cam, W, H, { tlo: pakiet.opcje.tloBiale ? CONFIG.PAKIET_TLO : undefined, ukryjSiatke: true,
+      nakladka: (ctx) => {
+        const t = `${modelName} — ${nazwa} — rzut prostokątny — 1 piksel = ${mmNaPx.toFixed(3)} mm`;
+        ctx.font = '600 26px system-ui, sans-serif';
+        const w = ctx.measureText(t).width + 24;
+        ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(12, H - 52, w, 40);
+        ctx.fillStyle = '#111'; ctx.fillText(t, 24, H - 22);
+        const pasek = 100 / mmNaPx;                   // podziałka 100 mm
+        if (pasek > 30 && pasek < W * 0.6) {
+          ctx.fillStyle = '#111'; ctx.fillRect(W - pasek - 30, H - 34, pasek, 8);
+          ctx.fillText('100 mm', W - pasek - 30, H - 44);
+        }
+      } });
+    pk.widoki.push({ plik: `rzuty/${id}.jpg`, nazwa, blob, rzut: 'prostokątny', kierunek_patrzenia: r3(kierDoCad(dir.clone().negate())),
+                     gora_obrazu: r3(kierDoCad(goraObr)), mm_na_piksel: Math.round(mmNaPx * 10000) / 10000, srodek_obrazu_mm: mm(doCadMm(c)),
+                     szerokosc_obrazu_mm: Math.round(mmNaPx * W), wysokosc_obrazu_mm: Math.round(mmNaPx * H) });
+  }
+  pakiet.status = '';
+  zrobBlysk(CONFIG.PAKIET_KOLOR);
+  say(`Rzuty standardowe w pakiecie: ${pk.widoki.length}`);
+  odswiezPakietPC();
+}
+
+// lista części z ramkami w układzie pliku CAD (mm)
+function czesciDoPakietu() {
+  if (!cadRoot) return [];
+  cadRoot.updateMatrixWorld(true);
+  const inv = cadRoot.matrixWorld.clone().invert(), M = new THREE.Matrix4();
+  return parts.map((p) => {
+    const m = p.mesh;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    const b = m.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld));
+    const kol = [].concat(m.material)[0];
+    const g = grupaCzesci(p);
+    return { nazwa: p.name, sciezka: (p.path || []).join(' / '), widoczna: isVisibleDeep(m), do_manipulacji: !!p.manipulacja,
+             grupa: g ? g.nazwa : null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
+             ramka_mm: { min: mm(b.min.multiplyScalar(1000)), max: mm(b.max.multiplyScalar(1000)) },
+             przesunieta: !!(m.userData.origMatrix && !m.matrix.equals(m.userData.origMatrix)) };
+  });
+}
+
+function pakietJson(pk, zModelem) {
+  const box = new THREE.Box3(); if (cadRoot) visibleParts().forEach((m) => box.expandByObject(m));
+  const s = cadRoot ? cadRoot.matrixWorld.getMaxScaleOnAxis() : 1;
+  return {
+    format: 'cad-vr-viewer/pakiet-ai', wersja: 1, nazwa: pk.nazwa, utworzono: pk.start.toISOString(), zapisano: new Date().toISOString(),
+    program: 'CAD VR Viewer v0.5 (WebXR, Meta Quest)',
+    model: { nazwa: modelName, pliki: pliki.map((f) => f.nazwa), plik_modelu_w_pakiecie: zModelem ? pliki.map((f) => 'model/' + f.nazwa) : [],
+             jednostki: 'mm', uklad_wspolrzednych: `jak w pliku CAD; oś góry: ${ui.upAxis.value}; przód: ${ui.upAxis.value === 'Z' ? '-Y' : '+Z'}`,
+             gabaryt_widocznych_mm: box.isEmpty() ? null : box.getSize(new THREE.Vector3()).multiplyScalar(1000 / s).toArray().map(Math.round),
+             liczba_czesci: parts.length },
+    opis_od_uzytkownika: pk.komentarz || '',
+    zdjecia_uzytkownika: pk.zdjecia.map(({ blob, ...z }) => z),
+    rzuty_standardowe: pk.widoki.map(({ blob, ...w }) => w),
+    czesci: czesciDoPakietu(),
+    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name) })),
+    manekiny: manekiny.map((m) => ({ nazwa: m.nazwa, wzrost_mm: Math.round(m.H * 1000), nogi: m.nogi })),
+  };
+}
+
+function czytajMnieAI(pk, js) {
+  const z = js.zdjecia_uzytkownika.map((x, i) => `${i + 1}. \`${x.plik}\` — ${x.opis_polozenia || 'bez modelu'}${x.wskazana_czesc ? `; na środku kadru: „${x.wskazana_czesc}”` : ''}${x.wcielony_manekin ? `; widok oczami manekina „${x.wcielony_manekin}”` : ''}`).join('\n');
+  const w = js.rzuty_standardowe.map((x) => `- \`${x.plik}\` — ${x.nazwa} (1 piksel = ${x.mm_na_piksel} mm)`).join('\n');
+  return `# Pakiet dla AI: ${pk.nazwa}
+
+Pakiet przygotowany w programie CAD VR Viewer (przegląd modelu CAD w goglach VR). Model: **${js.model.nazwa}** (${js.model.liczba_czesci} części${js.model.gabaryt_widocznych_mm ? `, gabaryt ${js.model.gabaryt_widocznych_mm.join(' × ')} mm` : ''}).
+Jednostki: milimetry. Układ współrzędnych ${js.model.uklad_wspolrzednych}.
+
+## Opis od użytkownika
+${pk.komentarz || '(brak opisu)'}
+
+## Zawartość
+- \`pakiet.json\` — wszystkie dane liczbowe: położenie i kierunek kamery każdego zdjęcia, lista części z ramkami (min/max w mm), grupy, części przesunięte przez użytkownika.
+- Zdjęcia użytkownika (zrobione w goglach / na PC):
+${z || '(brak)'}
+- Rzuty standardowe (rzut prostokątny, białe tło, podziałka 100 mm):
+${w || '(brak)'}
+${js.model.plik_modelu_w_pakiecie.length ? `- Plik modelu: ${js.model.plik_modelu_w_pakiecie.map((f) => '`' + f + '`').join(', ')}\n` : ''}
+## Czego oczekujemy (o ile opis nie mówi inaczej)
+1. Krótka analiza: co widzisz, jak działa mechanizm, uwagi konstrukcyjne.
+2. **Scenariusz ruchu** jako JSON (do odtwarzania w CAD VR Viewer — nazwy części dokładnie jak w \`pakiet.json\`):
+\`\`\`json
+{ "animacja": { "nazwa": "…", "kroki": [
+  { "czesc": "nazwa części albo grupy", "start_s": 0, "koniec_s": 2,
+    "przesuniecie_mm": [0, 0, 50],
+    "obrot": { "os_punkt_mm": [0, 0, 0], "os_kierunek": [0, 0, 1], "kat_deg": 90 } } ] } }
+\`\`\`
+3. **Uproszczony model** do kolejnej iteracji (gabaryty, bez szczegółów) jako JSON brył (CAD VR Viewer zamieni go na STEP):
+\`\`\`json
+{ "bryly": [
+  { "nazwa": "Rama", "typ": "prostopadloscian", "wymiary_mm": { "dx": 400, "dy": 300, "dz": 20 }, "srodek_mm": [0, 0, 10], "obrot_deg": [0, 0, 0] },
+  { "nazwa": "Wałek", "typ": "walec", "wymiary_mm": { "r": 10, "h": 200 }, "srodek_mm": [0, 50, 100], "obrot_deg": [90, 0, 0] } ] }
+\`\`\`
+`;
+}
+
+// pliki pakietu: [{ sciezka, blob, mime }]
+function plikiPakietu(zModelem = pakiet.opcje.model) {
+  const pk = pakiet.aktywny;
+  const js = pakietJson(pk, zModelem && pliki.length > 0);
+  const lista = [...pk.zdjecia.map((z) => ({ sciezka: z.plik, blob: z.blob, mime: 'image/jpeg' })),
+                 ...pk.widoki.map((w) => ({ sciezka: w.plik, blob: w.blob, mime: 'image/jpeg' })),
+                 { sciezka: 'pakiet.json', blob: new Blob([JSON.stringify(js, null, 2)], { type: 'application/json' }), mime: 'application/json' },
+                 { sciezka: 'CZYTAJ_MNIE_AI.md', blob: new Blob([czytajMnieAI(pk, js)], { type: 'text/markdown' }), mime: 'text/markdown' }];
+  if (zModelem) for (const f of pliki) lista.push({ sciezka: 'model/' + f.nazwa, blob: f.blob, mime: 'application/octet-stream' });
+  return lista;
+}
+
+async function zapiszPakietNaDrive() {
+  const pk = pakiet.aktywny;
+  if (!pk || pakiet.zapis) return;
+  if (!drive.connected) { say('Google Drive niepołączony — połącz na PC (Chmura) albo pobierz ZIP'); return; }
+  pakiet.zapis = true;
+  try {
+    const lista = plikiPakietu();
+    const base = settings.project ? settings.project.id : await drive.ensureFolder(CONFIG.DRIVE_DEFAULT_FOLDER, 'root');
+    const folder = await drive.ensurePath(base, [...CONFIG.DRIVE_PAKIETY_PATH, pk.nazwa]);
+    const podfoldery = {};
+    for (let i = 0; i < lista.length; i++) {
+      const f = lista[i], czesci = f.sciezka.split('/'), nazwa = czesci.pop(), klucz = czesci.join('/');
+      pakiet.status = `Zapisuję ${i + 1} / ${lista.length}: ${f.sciezka}`;
+      say(pakiet.status);
+      if (klucz && !podfoldery[klucz]) podfoldery[klucz] = await drive.ensurePath(folder, czesci);
+      await drive.uploadDowolny(f.blob, nazwa, klucz ? podfoldery[klucz] : folder, f.mime);
+    }
+    pakiet.ostatni = pakietCelTekst() + '/' + pk.nazwa;
+    pakiet.status = 'Zapisano: ' + pakiet.ostatni;
+    pakiet.aktywny = null;
+    say(`Pakiet zapisany na Drive (${lista.length} plików): ${pakiet.ostatni}`);
+  } catch (e) {
+    pakiet.status = 'Błąd zapisu: ' + e.message + ' (pakiet został — spróbuj jeszcze raz)';
+    say(pakiet.status);
+  }
+  pakiet.zapis = false;
+  odswiezPakietPC();
+}
+
+// ZIP bez kompresji (JPG i tak są skompresowane) — zapis bez internetu
+const _crcTab = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = _crcTab[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function zrobZip(lista, folderGlowny) {
+  const enc = new TextEncoder(), czesci = [], katalog = [];
+  let off = 0;
+  const d = new Date(), czas = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff,
+        data = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
+  for (const f of lista) {
+    const dane = new Uint8Array(await f.blob.arrayBuffer()), nazwa = enc.encode((folderGlowny ? folderGlowny + '/' : '') + f.sciezka);
+    const crc = crc32(dane), h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, czas, true); h.setUint16(12, data, true); h.setUint32(14, crc, true);
+    h.setUint32(18, dane.length, true); h.setUint32(22, dane.length, true); h.setUint16(26, nazwa.length, true); h.setUint16(28, 0, true);
+    czesci.push(h.buffer, nazwa, dane);
+    const k = new DataView(new ArrayBuffer(46));
+    k.setUint32(0, 0x02014b50, true); k.setUint16(4, 20, true); k.setUint16(6, 20, true); k.setUint16(8, 0x0800, true); k.setUint16(10, 0, true);
+    k.setUint16(12, czas, true); k.setUint16(14, data, true); k.setUint32(16, crc, true); k.setUint32(20, dane.length, true); k.setUint32(24, dane.length, true);
+    k.setUint16(28, nazwa.length, true); k.setUint32(42, off, true);
+    katalog.push(k.buffer, nazwa);
+    off += 30 + nazwa.length + dane.length;
+  }
+  const rozm = katalog.reduce((s, x) => s + (x.byteLength || x.length), 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, lista.length, true); e.setUint16(10, lista.length, true);
+  e.setUint32(12, rozm, true); e.setUint32(16, off, true);
+  return new Blob([...czesci, ...katalog, e.buffer], { type: 'application/zip' });
+}
+
+async function pobierzPakietZip() {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  const zip = await zrobZip(plikiPakietu(), pk.nazwa);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(zip); a.download = pk.nazwa + '.zip';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  pakiet.status = `Pobrano ${pk.nazwa}.zip (${(zip.size / 1048576).toFixed(1)} MB)`;
+  say(pakiet.status);
+}
+
+function akcjaPakietu(v) {
+  const pk = pakiet.aktywny;
+  if (v === 'start') zacznijPakiet();
+  else if (!pk) return;
+  else if (v === 'zdjecie') { przygotujDzwiek(); requestScreenshot(); }
+  else if (v === 'widoki') rzutyStandardowe();
+  else if (v === 'usunOst') { const z = pk.zdjecia.pop(); if (z) say('Usunięto z pakietu: ' + z.plik); }
+  else if (v === 'opis') {                         // edytor komentarza (klawiatura w goglach, klawiatura Quest, dyktowanie)
+    const opis = { num: 'pakietu AI', part: null, text: pk.komentarz, setText(t) { this.text = t; if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } };
+    openNoteEditor(opis, false);
+  }
+  else if (v === 'opisCzysc') { pk.komentarz = ''; say('Opis wyczyszczony'); }
+  else if (v === 'model') pakiet.opcje.model = !pakiet.opcje.model;
+  else if (v === 'tlo') pakiet.opcje.tloBiale = !pakiet.opcje.tloBiale;
+  else if (v === 'zapisz') zapiszPakietNaDrive();
+  else if (v === 'zip') pobierzPakietZip();
+  else if (v === 'anuluj') {
+    if (pakiet.anulujT > performance.now()) { pakiet.aktywny = null; pakiet.anulujT = 0; pakiet.status = ''; say('Pakiet anulowany'); }
+    else { pakiet.anulujT = performance.now() + 3000; say('Kliknij jeszcze raz, żeby anulować pakiet (zdjęcia przepadną)'); }
+  }
+  odswiezPakietPC();
+}
+
+// napis „PAKIET AI” w goglach (przed oczami u góry), na PC — plakietka
+function aktualizujPakietHud() {
+  const pk = pakiet.aktywny;
+  if (!pakietHud && pk) {
+    pakietHud = makeTextSprite(1024, 96);
+    pakietHud.sprite.position.set(0, 0.14, -0.6);
+    pakietHud.sprite.scale.set(0.28, 0.026, 1);
+    pakietHud.sprite.renderOrder = 999;
+    camera.add(pakietHud.sprite);
+  }
+  if (!pakietHud) return;
+  pakietHud.sprite.visible = !!pk && renderer.xr.isPresenting;
+  if (!pk) return;
+  const t = `● PAKIET AI · zdjęcia ${pk.zdjecia.length} · rzuty ${pk.widoki.length} · A = zdjęcie do pakietu`;
+  if (pakietHud.text !== t) drawText(pakietHud, t);
+}
+
+function odswiezPakietPC() {
+  if (!ui.pkBox) return;
+  const pk = pakiet.aktywny;
+  ui.pkBadge.style.display = pk ? 'block' : 'none';
+  ui.pkBadge.textContent = pk ? `● PAKIET AI — „Zrzut ekranu” idzie do pakietu (zdjęcia: ${pk.zdjecia.length}, rzuty: ${pk.widoki.length})` : '';
+  ui.pkStan.textContent = pk ? `(w toku: ${pk.zdjecia.length} zdj., ${pk.widoki.length} rzutów)` : '';
+  for (const el of [ui.pkZdjecie, ui.pkWidoki, ui.pkOpis, ui.pkUsunOst, ui.pkAnuluj, ui.pkZip]) el.disabled = !pk || pakiet.zapis;
+  ui.pkZapisz.disabled = !pk || pakiet.zapis || !drive.connected;
+  ui.pkStart.disabled = !!pk;
+  if (pk && document.activeElement !== ui.pkOpis && ui.pkOpis.value !== pk.komentarz) ui.pkOpis.value = pk.komentarz;
+  if (!pk) ui.pkOpis.value = '';
+  ui.pkModel.checked = pakiet.opcje.model;
+  ui.pkInfo.textContent = (pakiet.status ? pakiet.status + ' · ' : '') + 'Folder: ' + pakietCelTekst() + (pk ? '/' + pk.nazwa : '') + (pakiet.ostatni && !pk ? ' · ostatni: ' + pakiet.ostatni : '');
+}
 // ============================================================================
 // TRYB HOLOGRAMU: części jak świecące hologramy (poświata krawędzi, linie skanowania) + projektor pod modelem
 // Kolory i przekrój działają dalej — zmienia się tylko sposób rysowania (wspólny kod w sectionShader).
@@ -5322,7 +5741,7 @@ function migawka() {                            // krótki szum z dwoma trzaskam
   } catch { /* bez dźwięku */ }
 }
 
-function zrobBlysk() {
+function zrobBlysk(kolor = 0xffffff) {
   if (CONFIG.BLYSK_JASNOSC > 0) {
     if (!blysk) {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({
@@ -5334,6 +5753,7 @@ function zrobBlysk() {
     blysk.mesh.scale.setScalar(Math.max(0.3, camera.near * 4));
     blysk.t = CONFIG.BLYSK_S;
     blysk.mesh.material.opacity = CONFIG.BLYSK_JASNOSC;
+    blysk.mesh.material.color.setHex(kolor);
     blysk.mesh.visible = true;
   }
   migawka();
@@ -5592,7 +6012,7 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get grupyCzesci() { return grupyCzesci; }, get selectedMeshes() { return selectedMeshes; },
     get manekiny() { return manekiny; }, get wybranyManekin() { return wybranyManekin; }, get wciel() { return wciel; }, get manekinRoot() { return manekinRoot; },
     get controls() { return controls; }, get camera() { return camera; }, mkStan, kolizjeStat, get kartki() { return kartki; }, get edycjaKartki() { return edycjaKartki; },
-    kartkaStan, akcjaKartki, KARTKA, najglebszaKolizja, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
+    kartkaStan, akcjaKartki, KARTKA, najglebszaKolizja, pakiet, akcjaPakietu, plikiPakietu, editSetText, closeNoteEditor, get edit() { return edit; }, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
@@ -5615,6 +6035,7 @@ function tick() {
     else if (wciel) wcielenieXR(dt);                                  // jesteś manekinem
     else handleXRInput(dt);
     aktualizujDlonie();
+    aktualizujPakietHud();
   } else {
     controls.update();
   }
