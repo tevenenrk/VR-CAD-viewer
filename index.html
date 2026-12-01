@@ -6129,7 +6129,7 @@ async function zapiszStep(naDrive) {
       const f = pliki.find((x) => x.id === id);
       if (!f) continue;
       if (f.format === 'iges') throw new Error(`„${f.nazwa}”: zapis części z pliku IGES nie jest obsługiwany (zapisz go w CAD jako STEP)`);
-      if (f.format === 'glb') throw new Error(`„${f.nazwa}”: plik GLB to same siatki (bez brył) — zapisz STEP z oryginalnego pliku STEP (np. biblioteka/*.step)`);
+      if (f.format === 'glb') throw new Error(`„${f.nazwa}”: plik GLB to same siatki (bez brył) — do zapisu STEP potrzebny jest oryginalny plik STEP`);
       const { jest } = await silnik.wykonaj('mamPlik', { id });
       if (!jest || !f.ramki) {
         say(`Zapis STEP: czytam bryły „${f.nazwa}”…`);
