@@ -170,6 +170,8 @@ const RYSUNKI = {
   kartka: (c) => { c.beginPath(); c.roundRect(14, 18, 72, 64, 5); c.stroke(); c.beginPath(); c.moveTo(24, 66); c.bezierCurveTo(36, 30, 52, 74, 76, 34); c.stroke(); },
   // pakiet dla AI: teczka ze strzałką w górę (wysyłka)
   pakiet: (c) => { c.beginPath(); c.roundRect(12, 34, 76, 54, 6); c.stroke(); linia(c, 36, 34, 40, 22, 60, 22, 64, 34); strzalka(c, 50, 78, 50, 46, 14); },
+  // śruba z łbem sześciokątnym
+  sruba: (c) => { zamk(c, 32, 14, 68, 14, 76, 28, 68, 40, 32, 40, 24, 28); c.stroke(); prost(c, 40, 40, 20, 46, 3); for (const y of [52, 62, 72, 82]) linia(c, 40, y, 60, y - 5); },
   // pinezka
   przypnij: (c) => { c.beginPath(); c.arc(50, 32, 16, 0, Math.PI * 2); c.fill(); linia(c, 32, 52, 68, 52); linia(c, 50, 52, 50, 90); },
   // usuń białe tło: szachownica (przezroczystość) + kreska szkicu

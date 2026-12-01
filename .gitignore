@@ -38,6 +38,7 @@ test/panel_manekin.png
 test/screenshot_szkic2d.png
 test/pakiet_test.zip
 test/panel_pakiet.png
+test/panel_montaz.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg
@@ -48,7 +49,3 @@ __pycache__/
 .vscode/
 Thumbs.db
 desktop.ini
-
-# --- Wyjątek: własna biblioteka (szafa narzędziowa, generowana przez biblioteka/generuj_szafe.py) ---
-!biblioteka/*.step
-!biblioteka/*.glb

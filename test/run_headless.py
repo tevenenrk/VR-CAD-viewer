@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'").replace("from './montaz.js'", "from '../montaz.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -1536,36 +1536,125 @@ def test_szkic2d(browser):
     check("szkic 2D: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
-def test_biblioteka(browser):
-    print("\n=== CZĘŚĆ 9: BIBLIOTEKA — szafa narzędziowa (GLB do gogli) ===")
+def test_montaz(browser):
+    print("\n=== CZĘŚĆ 9: MONTAŻ (śruby DIN i narzędzia w prawdziwym rozmiarze) + PODŁOGA z przyklejaniem ===")
     errors = []
     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    ctx.add_init_script(script=IWER_INIT)
     page = ctx.new_page()
     watch(page, errors)
-    t0 = time.time()
-    page.goto(f"http://localhost:{PORT}/test/index_local.html")
-    page.evaluate("window.__viewer.CONFIG.SZAFA_URL = '../biblioteka/szafa_narzedziowa.glb'")   # kopia strony leży w test/
-    page.click("#btnSzafa")
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
     wait_loaded(page)
-    czas = time.time() - t0
-    r = page.evaluate("""(() => { const V = window.__viewer, n = V.parts.map(p => p.name);
-        const kolor = (nazwa) => { const p = V.parts.find(q => q.name === nazwa); return p ? [].concat(p.mesh.material)[0].color.getHex() : null; };
-        return { ile: V.parts.length, status: document.getElementById('status').textContent, wym: V.modelSize.toArray().map(v => Math.round(v * 1000)),
-                 jest: ['DIN 912 M8x40 - imbus 6', 'DIN 933 M14x80 - klucz 22', 'DIN 7984 M10x30 - imbus 7', 'DIN 7991 M5x20 - imbus 3', 'Klucz imbusowy 6 (DIN 911)',
-                        'Klucz plasko-oczkowy 13', 'Wkretak krzyzowy PH2 x 100 - trzonek', 'Kombinerki 180 - szczeki'].filter(x => !n.includes(x)),
-                 ileSrub: n.filter(x => /^DIN \\d+ M\\d+x\\d+/.test(x)).length,
-                 k912: kolor('DIN 912 M8x40 - imbus 6'), k933: kolor('DIN 933 M8x40 - klucz 13') }; })()""")
-    check("szafa narzędziowa GLB: wczytanie w kilka sekund, 256 śrub z nazwami (rozmiar, klucz), narzędzia",
-          czas < 20 and r["ileSrub"] == 256 and not r["jest"] and 250 < r["ile"] < 450 and r["wym"] == [2436, 2018, 320], f"{czas:.1f} s; {r}")
-    check("kolory: DIN 933 ocynk (jasne), DIN 912 czernione", r["k912"] is not None and r["k933"] is not None and (r["k912"] & 0xff) < 0x40 < (r["k933"] & 0xff), str(r))
-    page.set_input_files("#fileAdd", str(ROOT / "biblioteka" / "sruby_DIN933.glb"))
-    page.wait_for_function("window.__viewer.pliki.length === 2", timeout=30000)
-    r = page.evaluate("""(async () => { const V = window.__viewer; const ile = V.parts.length; await V.zapiszStep(false);
-        return { ile, msg: document.getElementById('msg') ? document.getElementById('msg').textContent : '' }; })()""")
-    check("„Dodaj plik” zestawu GLB; zapis STEP z GLB = jasny komunikat", r["ile"] == 332 + 66 and "GLB" in r["msg"], str(r))
+    page.select_option("#upAxis", "Z")
+    # PC: konfigurator
+    page.evaluate("document.getElementById('mtBox').open = true")
+    page.select_option("#mtNorma", "DIN933"); page.select_option("#mtD", "10"); page.select_option("#mtL", "50")
+    opis = page.text_content("#mtOpis")
+    page.click("#mtWstaw")
+    r = page.evaluate("""(() => { const V = window.__viewer, p = V.parts[V.parts.length - 1], T = V.THREE;
+        V.cadRoot.updateMatrixWorld(true);
+        const b = new T.Box3().setFromObject(p.mesh), s = V.cadRoot.matrixWorld.getMaxScaleOnAxis();
+        return { ile: V.parts.length, nazwa: p.name, sciezka: p.path, typ: p.zr && p.zr.typ, wys: Math.round(b.getSize(new T.Vector3()).y / s * 1000 * 10) / 10 }; })()""")
+    check("PC: Montaż → DIN 933 M10 × 50 (klucz 17) wstawiona w gałęzi „Montaż”, prawdziwy rozmiar (50 + łeb 6,4 mm)",
+          "klucz 17" in opis and r["ile"] == 5 and r["nazwa"] == "DIN 933 M10x50 - klucz 17" and r["sciezka"][0] == "Montaż" and r["typ"] == "montaz"
+          and abs(r["wys"] - 56.4) < 0.3, f"{opis} | {r}")
+    page.select_option("#mtRodzaj", "wkretak")
+    page.select_option("#mtRozmiar", "wk:ph2")
+    page.click("#mtWstaw")
+    r = page.evaluate("""(() => { const V = window.__viewer, p = V.parts[V.parts.length - 1]; return { nazwa: p.name, mat: [].concat(p.mesh.material).length }; })()""")
+    check("PC: wkrętak PH2 × 100 — dwa kolory (rękojeść i trzonek)", r["nazwa"].startswith("Wkretak krzy") and "PH2" in r["nazwa"] and r["mat"] == 2, str(r))
+    # GLB (siatki z nazwami) nadal się wczytuje: eksport sceny do GLB i dołożenie
+    r = page.evaluate("""(async () => { const V = window.__viewer, T = V.THREE;
+        const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+        const g = new T.Group(); const m = new T.Mesh(new T.BoxGeometry(0.1, 0.2, 0.3), new T.MeshStandardMaterial({ color: 0xff0000 })); m.name = 'Pudelko testowe'; g.add(m);
+        const ab = await new GLTFExporter().parseAsync(g, { binary: true });
+        const ile = V.parts.length;
+        await V.loadBuffer(new Uint8Array(ab), 'test.glb', false, { dodaj: true });
+        const p = V.parts[V.parts.length - 1];
+        return { przybylo: V.parts.length - ile, nazwa: p.name, format: V.pliki[V.pliki.length - 1].format }; })()""")
+    check("plik GLB (siatki z nazwami) dokłada się do modelu", r["przybylo"] == 1 and r["nazwa"] == "Pudelko testowe" and r["format"] == "glb", str(r))
+    page.evaluate("window.__viewer.clearModel ? 0 : 0")
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    # gogle
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE; {js_} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);""")
+    r = E("""await T.palClick('page:montaz');
+             for (const id of ['mt:kat:sruby', 'mt:norma:DIN912', 'mt:d:8', 'mt:L:40']) await T.palClick(id);
+             const ile = V.parts.length;
+             await T.palClick('mt:wstaw'); await T.frames(3);
+             const p = V.parts[V.parts.length - 1];
+             const tip = T.ctrl('right').userData.tip.getWorldPosition(new THREE.Vector3());
+             const c = new THREE.Box3().setFromObject(p.mesh).getCenter(new THREE.Vector3());
+             const sw = V.cadRoot.matrixWorld.getMaxScaleOnAxis(), sz = new THREE.Box3().setFromObject(p.mesh).getSize(new THREE.Vector3()).toArray().map(v => Math.round(v / sw * 1000));
+             return { przybylo: V.parts.length - ile, nazwa: p.name, odl: c.distanceTo(tip), sz };""")
+    check("gogle: zakładka Montaż → DIN 912 M8 × 40 wstawiona przy prawej ręce, w skali modelu",
+          r["przybylo"] == 1 and r["nazwa"] == "DIN 912 M8x40 - imbus 6" and r["odl"] < 0.2 and sorted(r["sz"]) == [13, 13, 48], str(r))
+    r = E("""V.paletteAction('page:narzedzia'); V.paletteAction('grab:czesc'); await T.frames(2);
+             const p = V.parts[V.parts.length - 1], m = p.mesh;
+             const c = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3());
+             const s0 = m.getWorldScale(new THREE.Vector3()).x;
+             T.tipAt('right', c.toArray()); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held, trzyma = !!(held && held.meshes && held.meshes.includes(m));
+             T.tipAt('left', [c.x - 0.05, c.y, c.z]); await T.frames(3);
+             T.btn('left', 'squeeze', 1); await T.frames(3);
+             const dwie = !!V.twoHand;
+             T.tipAt('right', [c.x + 0.25, c.y + 0.05, c.z]); T.tipAt('left', [c.x - 0.25, c.y, c.z]); await T.frames(5);
+             const s1 = m.getWorldScale(new THREE.Vector3()).x;
+             T.btn('left', 'squeeze', 0); T.btn('right', 'squeeze', 0); await T.frames(3);
+             await T.click('right', 'b-button');   // cofa przesunięcie
+             const ile = V.parts.length;
+             await T.click('right', 'b-button');   // cofa wstawienie
+             return { trzyma, dwie, s0, s1, usunieta: V.parts.length === ile - 1 && !V.parts.includes(p) };""")
+    check("element Montażu: grip chwyta, dwie ręce NIE zmieniają rozmiaru; B cofa wstawienie", r["trzyma"] and r["dwie"] and abs(r["s1"] - r["s0"]) < 1e-9 and r["usunieta"], str(r))
+    r = E("""await T.palClick('page:montaz');
+             const nazwy = [];
+             for (const [kat, wyb] of [['imbus', 'mt:s:6'], ['klucz', 'mt:sw:13'], ['wkretak', 'mt:wk:p5.5'], ['szczypce', 'mt:sz:0']]) {
+               await T.palClick('mt:kat:' + kat); await T.palClick(wyb); await T.palClick('mt:wstaw'); await T.frames(2);
+               nazwy.push(V.parts[V.parts.length - 1].name);
+             }
+             const h = await T.palClick('mt:ukryj');
+             const ukryte = V.parts.filter(p => p.zr && p.zr.typ === 'montaz').every(p => !V.isVisibleDeep(p.mesh));
+             await T.click('right', 'b-button');
+             return { nazwy, h, ukryte, wrocily: V.parts.filter(p => p.zr && p.zr.typ === 'montaz').every(p => V.isVisibleDeep(p.mesh)) };""")
+    check("narzędzia: imbus 6, klucz 13, wkrętak 5,5, kombinerki; „Ukryj wstawione” (B przywraca)",
+          r["nazwy"] == ["Klucz imbusowy 6 (DIN 911)", "Klucz plasko-oczkowy 13", "Wkretak plaski 5,5 × 125", "Kombinerki 180"] and r["h"] == "mt:ukryj" and r["ukryte"] and r["wrocily"], str(r))
+    png = E("await T.palClick('page:montaz'); await T.palClick('mt:kat:sruby'); await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_montaz.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    # podłoga i przyklejanie
+    r = E("""await T.palClick('page:widok');
+             const widac0 = !!(V.podlogaStan.mesh && V.podlogaStan.mesh.visible);
+             await T.palClick('podloga:widok'); const widac1 = !!(V.podlogaStan.mesh && V.podlogaStan.mesh.visible);
+             await T.palClick('podloga:widok');
+             const h = await T.palClick('podloga:przyklej');
+             return { widac0, widac1, widac2: V.podlogaStan.mesh.visible, przyklej: V.settings.przyklejanie, h };""")
+    check("Widok: podłoga widoczna (przełącznik), przyklejanie włączone", r["widac0"] and not r["widac1"] and r["widac2"] and r["przyklej"] and r["h"] == "podloga:przyklej", str(r))
+    r = E("""V.paletteAction('grab:model'); await T.frames(2);
+             const minY = () => { let m = Infinity; for (const p of V.parts) if (V.isVisibleDeep(p.mesh)) m = Math.min(m, new THREE.Box3().setFromObject(p.mesh).min.y); return m; };
+             const y0 = minY(), styk0 = V.podlogaStan.styk;
+             T.pose('right', [0.3, 1.1, -0.3]); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             for (let k = 1; k <= 10; k++) { T.pose('right', [0.3, 1.1 - 0.15 * k, -0.3]); await T.frames(2); }
+             const naPodl = minY();
+             const styk = V.podlogaStan.styk - styk0;
+             T.pose('right', [0.3, 1.1 - 1.5 + y0 + 0.2, -0.3]); await T.frames(3);
+             const wyzej = minY();
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             return { y0, naPodl, styk, wyzej };""")
+    check("przyklejanie: trzymany model zatrzymuje się na podłodze (nie wchodzi pod nią), wibracja przy dotknięciu; podniesiony odkleja się",
+          r["y0"] > 0.05 and abs(r["naPodl"]) < 0.002 and r["styk"] == 1 and r["wyzej"] > 0.05, str(r))
     page.close()
     ctx.close()
-    check("biblioteka: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+    check("montaż i podłoga: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
 def test_pakiet(browser):
@@ -2379,7 +2468,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_biblioteka, test_pakiet, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_montaz, test_pakiet, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:
