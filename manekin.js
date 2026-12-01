@@ -475,7 +475,7 @@ export class Manekin {
 
   pokazDlon(S, wl) { this.dlonie[S].grupa.visible = wl; }
 
-  // dane (układ rodzica manekina, metry): oko {p, q}, rece {L: {p, q} | null, P}, palce {L, P}
+  // dane (układ rodzica manekina, metry): oko {p, q}, rece {L: {p, q} | {zostaw: true} | null, P}, palce {L, P}
   wcielenieKrok(dane, dt) {
     const H = this.H;
     const oko = dane.oko.p, qG = dane.oko.q;
@@ -546,11 +546,29 @@ export class Manekin {
     // ręce
     for (const S of ['L', 'P']) {
       const r = dane.rece && dane.rece[S];
+      if (r && r.zostaw) continue;                  // ręka zostaje w ostatniej pozycji (względem ciała), np. po odłożeniu dłoni
       this.cele['reka' + S] = r ? { p: doRoot(r.p), q: qYawInv.clone().multiply(r.q) } : null;
       if (dane.palce && dane.palce[S] !== undefined) this.palce[S] = dane.palce[S];
     }
     this.rece = 'wlasne';
     this.rozwiaz();
+  }
+
+  // punkty ciała od pasa w górę do sprawdzania kolizji (świat): { id, strona: 'L' | 'P' | null, p, r (m świata) }
+  punktyKolizji() {
+    this.root.updateMatrixWorld(true);
+    const H = this.H, s = this.root.matrixWorld.getMaxScaleOnAxis(), w = (o) => o.getWorldPosition(new THREE.Vector3());
+    const pts = [];
+    for (const S of ['L', 'P']) {
+      const bark = w(this.k['bark' + S]), lok = w(this.k['lokiec' + S]), nadg = w(this.k['nadgarstek' + S]);
+      pts.push({ id: 'ramie' + S, strona: S, p: bark.clone().lerp(lok, 0.5), r: P.rRamie * H * s });
+      pts.push({ id: 'lokiec' + S, strona: S, p: lok, r: P.rRamie * H * s });
+      pts.push({ id: 'przedramie' + S, strona: S, p: lok.clone().lerp(nadg, 0.5), r: P.rPrzedramie * H * s });
+    }
+    pts.push({ id: 'tulow', strona: null, p: this.k.klatka.localToWorld(new THREE.Vector3(0, 0.045 * H, 0)), r: 0.07 * H * s });
+    pts.push({ id: 'brzuch', strona: null, p: this.k.ledzwie.localToWorld(new THREE.Vector3(0, 0.05 * H, 0)), r: 0.05 * H * s });
+    pts.push({ id: 'glowa', strona: null, p: this.k.glowa.localToWorld(new THREE.Vector3(0, 0.06 * H, -0.008 * H)), r: 0.058 * H * s });
+    return pts;
   }
 
   dispose() {

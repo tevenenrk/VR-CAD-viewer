@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -1300,6 +1300,26 @@ def test_manekin(browser):
     check("wcielenie + kontroler: dłoń manekina przy kontrolerze; grip chwyta TYLKO część do manipulacji",
           r["dl"] < 0.06 and not r["inn"] and r["nazwy"] == ["Wspornik_L"] and abs(r["ruch"] - 0.1) < 0.01 and r["cof"] < 1e-6, str(r))
 
+    # kolizja z częścią, której nie wolno ruszać: opór dłoni, czerwony znacznik i podświetlenie, wibracja, dźwięk
+    r = E("""const m = V.manekiny[0], st0 = { ...V.kolizjeStat };
+             const plyta = T.part('Plyta_bazowa'), box = new THREE.Box3().setFromObject(plyta), cel = T.centerOf('Wspornik_L');
+             const p = [cel.x + 0.06, box.max.y - 0.004, cel.z];
+             await T.gripAt('right', p); await T.frames(6);
+             const g = V.grips[V.controllers.indexOf(T.ctrl('right'))];
+             const kontroler = g.localToWorld(new THREE.Vector3(...V.CONFIG.KONTROLER_NA_DLON_POZ));
+             const nadg = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3());
+             const dlon = g.getWorldPosition(new THREE.Vector3()).add(nadg.clone().sub(kontroler));   // środek dłoni manekina
+             const wnetrze = V.najglebszaKolizja(dlon, V.CONFIG.KOLIZJA_DLON_R * 0.8);
+             const em = [].concat(plyta.material)[0].emissive.getHex();
+             const st1 = { ...V.kolizjeStat };
+             await T.gripAt('right', [p[0], box.max.y + 0.25, p[2]]); await T.frames(4);
+             return { podniesiona: nadg.y - kontroler.y, wnetrze: wnetrze ? wnetrze.glebokosc : 0, em, czerwony: V.CONFIG.KOLIZJA_KOLOR,
+                      kontakty: st1.kontakty - st0.kontakty, wibracje: st1.wibracje - st0.wibracje, dzwieki: st1.dzwieki - st0.dzwieki,
+                      emPo: [].concat(plyta.material)[0].emissive.getHex() };""")
+    check("kolizja: dłoń manekina zatrzymuje się na części nie do ruszania (opór)", r["podniesiona"] > 0.02 and r["wnetrze"] < 0.004, str(r))
+    check("kolizja: część świeci na czerwono, kontroler wibruje, dźwięk; po odsunięciu znika",
+          r["em"] == r["czerwony"] and r["kontakty"] > 0 and r["wibracje"] > 0 and r["dzwieki"] > 0 and r["emPo"] != r["czerwony"], str(r))
+
     # śledzenie dłoni: odkładasz kontrolery
     r = E("""dev.primaryInputMode = 'hand';
              for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && c.userData.inputSource.hand); k++) await T.frames(2);
@@ -1347,12 +1367,32 @@ def test_manekin(browser):
     page.screenshot(path=str(OUT / "screenshot_manekin.png"))
 
     # powrót do kontrolerów i wyjście (Y)
-    r = E("""dev.primaryInputMode = 'controller';
+    r = E("""const m = V.manekiny[0];
+             m.root.updateMatrixWorld(true);
+             const przed = m.root.worldToLocal(m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()));
+             dev.primaryInputMode = 'controller';
              for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && !c.userData.inputSource.hand); k++) await T.frames(2);
-             T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(4);
-             const m = V.manekiny[0], r0 = m.root.position.clone();
+             const o = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             T.pose('left', [o.x - 0.25, o.y - 0.5, o.z - 0.25]); T.pose('right', [o.x + 0.3, o.y - 0.5, o.z - 0.3]); await T.frames(8);
+             m.root.updateMatrixWorld(true);
+             const po = m.root.worldToLocal(m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()));
+             window.__zamr = { zostala: po.distanceTo(przed), zamroz: V.wciel.zamroz.P, dlonWidac: m.dlonie.P.grupa.visible };
+             // spust (poza panelem) = prawa ręka wraca do kontrolera; lewa zostaje
+             await T.click('right', 'trigger'); await T.frames(6);
+             const g = V.grips[V.controllers.indexOf(T.ctrl('right'))];
+             window.__zamr.wrocila = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).distanceTo(g.localToWorld(new THREE.Vector3(...V.CONFIG.KONTROLER_NA_DLON_POZ)));
+             window.__zamr.lewaZamr = V.wciel.zamroz.L;
+             m.root.updateMatrixWorld(true);
+             const lewaPrzed = m.root.worldToLocal(m.k.nadgarstekL.getWorldPosition(new THREE.Vector3()));
+             const r0 = m.root.position.clone();
              await T.click('left', 'y-button'); await T.frames(3);
-             return { wciel: !!V.wciel, s: V.pivot.scale.x, s0: window.__skala0, glowa: m.glowaGrupa.visible, zostal: m.root.position.distanceTo(r0) < 1e-6, ile: V.manekiny.length, strona: V.pal.page };""")
+             m.root.updateMatrixWorld(true);
+             const lewaPo = m.root.worldToLocal(m.k.nadgarstekL.getWorldPosition(new THREE.Vector3()));
+             return { ...window.__zamr, lewaZostala: lewaPo.distanceTo(lewaPrzed),
+                      wciel: !!V.wciel, s: V.pivot.scale.x, s0: window.__skala0, glowa: m.glowaGrupa.visible, zostal: m.root.position.distanceTo(r0) < 1e-6, ile: V.manekiny.length, strona: V.pal.page };""")
+    check("odkładasz dłonie i bierzesz kontrolery: ręce manekina zostają w ostatniej pozycji; spust = ręka wraca do kontrolera",
+          r["zostala"] < 0.01 and r["zamroz"] and r["dlonWidac"] and r["wrocila"] < 0.06 and r["lewaZamr"], str(r))
+    check("Y wychodzi z manekina, a zamrożona lewa ręka zostaje tam, gdzie była", r["lewaZostala"] < 0.01, str(r))
     check("Y = wyjście z manekina: model wraca do poprzedniej skali, manekin zostaje w ostatniej pozycji",
           not r["wciel"] and abs(r["s"] - r["s0"]) < 1e-9 and r["glowa"] and r["zostal"] and r["ile"] == 1 and r["strona"] == "manekin", str(r))
     r = E("""V.paletteAction('mk:po:nowy'); V.paletteAction('mk:wciel'); await T.frames(4);
@@ -1366,6 +1406,121 @@ def test_manekin(browser):
     page.close()
     ctx.close()
     check("manekin: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
+def test_szkic2d(browser):
+    print("\n=== CZĘŚĆ 8: SZKIC 2D NA KARTCE (warstwy, rysiki, nacisk spustu) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    ctx.add_init_script(script=IWER_INIT)
+    GoogleMock().install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE, dev = window.__xrDevice; {js} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);
+         // rysik w punkcie (u, v) kartki, d = odległość od kartki (m)
+         T.naKartce = (k, u, v, d = 0.005) => {
+           const pl = new THREE.Vector3(u - k.szer / 2, v - k.wys / 2, 0);
+           k.root.updateMatrixWorld(true);
+           const pw = k.root.localToWorld(pl), n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+           T.tipAt('right', pw.clone().addScaledVector(n, d).toArray(), n.clone().negate().toArray());
+         };""")
+    r = E("""const h = await T.palClick('tool:szkic2d');
+             const strona = V.pal.page;
+             await T.palClick('k2:orient:doMnie'); await T.palClick('k2:rozmiar:A3');
+             T.pose('right', [0.1, 1.3, -0.4], [0.1, 3.0, -0.4]); await T.frames(4);   // promień w górę (w nic) — kartka przy rysiku
+             await T.click('right', 'trigger'); await T.frames(3);
+             const k = V.edycjaKartki, oko = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             const n = k ? new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld) : null;
+             const doOka = k ? oko.clone().sub(k.root.getWorldPosition(new THREE.Vector3())).setY(0).normalize() : null;
+             return { h, strona, jest: !!k, ile: V.kartki.length, rozm: k && k.rozmiar, warstwy: k && k.warstwy.length, przodem: n ? n.dot(doOka) : 0, pion: n ? Math.abs(n.y) : 1 };""")
+    check("Szkic 2D: postaw kartkę (A3, pionowo, przodem do Ciebie)", r["h"] == "tool:szkic2d" and r["strona"] == "szkic2d" and r["jest"] and r["ile"] == 1
+          and r["rozm"] == "A3" and r["warstwy"] == 2 and r["przodem"] > 0.95 and r["pion"] < 0.05, str(r))
+    r = E("""const k = V.edycjaKartki, w0 = k.warstwy[0];
+             const kreska = async (u0, u1, v, nacisk) => {
+               T.naKartce(k, u0, v); await T.frames(2);
+               T.btn('right', 'trigger', nacisk); await T.frames(2);
+               for (let i = 1; i <= 8; i++) { T.naKartce(k, u0 + (u1 - u0) * i / 8, v); await T.frames(1); }
+               T.btn('right', 'trigger', 0); await T.frames(3);
+             };
+             await kreska(0.05, 0.20, 0.15, 0.25);       // lekko — ołówek, warstwa 1
+             await kreska(0.05, 0.20, 0.10, 1.0);        // mocno
+             const k1 = w0.kreski[0], k2 = w0.kreski[1];
+             const img = w0.ctx.getImageData(0, 0, k.W, k.H).data;
+             const px = (u, v) => img[(Math.round(k.H - v * k.pxNaM) * k.W + Math.round(u * k.pxNaM)) * 4 + 3];
+             const lekko = px(0.12, 0.15), mocno = px(0.12, 0.10), pusto = px(0.3, 0.25);
+             // daleko od kartki nie rysuje
+             T.naKartce(k, 0.1, 0.2, 0.15); await T.frames(2); T.btn('right', 'trigger', 0.8); await T.frames(4); T.btn('right', 'trigger', 0); await T.frames(2);
+             return { n: w0.kreski.length, pkt: k1 && k1.pkt.length, rysik: k1 && k1.rysik, n1: k1 && k1.pkt[2][2], n2: k2 && k2.pkt[2][2], lekko, mocno, pusto };""")
+    check("rysik: kreski na warstwie „Szkic” ołówkiem; mocniejszy nacisk = ciemniejsza kreska; daleko od kartki nie rysuje",
+          r["n"] == 2 and r["pkt"] >= 5 and r["rysik"] == "olowek" and r["n2"] > r["n1"] and r["mocno"] > r["lekko"] > 0 and r["pusto"] == 0, str(r))
+    r = E("""const k = V.edycjaKartki;
+             await T.palClick('k2:warstwa:1');
+             const rysik = V.kartkaStan.rysik;
+             T.naKartce(k, 0.1, 0.05); await T.frames(2); T.btn('right', 'trigger', 0.6); await T.frames(2);
+             for (let i = 1; i <= 6; i++) { T.naKartce(k, 0.1 + 0.02 * i, 0.05); await T.frames(1); }
+             T.btn('right', 'trigger', 0); await T.frames(3);
+             const n1 = k.warstwy[1].kreski.length;
+             await T.palClick('k2:wid:0');
+             const ukryta = !k.warstwy[0].mesh.visible;
+             await T.click('right', 'b-button');            // cofa ukrycie warstwy
+             const widac = k.warstwy[0].mesh.visible;
+             await T.click('right', 'b-button');            // cofa kreskę na warstwie 2
+             const n1b = k.warstwy[1].kreski.length;
+             await T.palClick('k2:warstwa:0'); await T.palClick('k2:rysik:gumka');
+             T.naKartce(k, 0.12, 0.15); await T.frames(2); T.btn('right', 'trigger', 0.7); await T.frames(4); T.btn('right', 'trigger', 0); await T.frames(2);
+             const poGumce = k.warstwy[0].kreski.length;
+             await T.click('right', 'b-button');
+             const poCof = k.warstwy[0].kreski.length;
+             await T.palClick('k2:nowaWarstwa');
+             return { rysik, n1, ukryta, widac, n1b, poGumce, poCof, warstwy: k.warstwy.length, aktywna: k.aktywna };""")
+    check("warstwy: druga warstwa = cienkopis; ukryj / pokaż warstwę; B cofa kreskę i ukrycie",
+          r["rysik"] == "cienkopis" and r["n1"] == 1 and r["ukryta"] and r["widac"] and r["n1b"] == 0, str(r))
+    check("gumka usuwa kreskę z aktywnej warstwy (B przywraca); + Warstwa", r["poGumce"] == 1 and r["poCof"] == 2 and r["warstwy"] == 3 and r["aktywna"] == 2, str(r))
+    r = E("""const k = V.edycjaKartki;
+             await T.palClick('k2:gotowe');
+             const po = { edycja: !!V.edycjaKartki, tool: V.S ? V.S.tool : null, strona: V.pal.page };
+             // jeden element: grip na kartce przenosi całość
+             const c = k.root.getWorldPosition(new THREE.Vector3());
+             T.tipAt('right', c.toArray()); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held, trzyma = !!(held && held.meshes && held.meshes[0] === k.root);
+             T.tipAt('right', [c.x, c.y + 0.1, c.z]); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruch = k.root.getWorldPosition(new THREE.Vector3()).sub(c).y;
+             // Wskaż na kartce = okienko → Rysuj dalej
+             V.paletteAction('tool:wskaz'); await T.frames(2);
+             const c2 = k.root.getWorldPosition(new THREE.Vector3()), n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+             T.pose('right', c2.clone().addScaledVector(n, 0.3).add(new THREE.Vector3(0.05, 0.05, 0)).toArray(), c2.clone().add(new THREE.Vector3(0.05, 0.05, 0)).toArray()); await T.frames(4);
+             await T.click('right', 'trigger'); await T.frames(3);
+             const okno = V.okno.mesh.visible && V.okno.obj === k.root;
+             const h = await T.oknoClick('okno:k2:edytuj');
+             return { ...po, trzyma, ruch, okno, h, edycja2: V.edycjaKartki === k, strona2: V.pal.page };""")
+    check("„Gotowe”: szkic jest jednym elementem — grip przenosi całą kartkę", not r["edycja"] and r["strona"] == "narzedzia" and r["trzyma"] and abs(r["ruch"] - 0.1) < 0.01, str(r))
+    check("Wskaż na kartce: okienko → „Rysuj dalej” wraca do edycji", r["okno"] and r["h"] == "okno:k2:edytuj" and r["edycja2"] and r["strona2"] == "szkic2d", str(r))
+    r = E("""await T.palClick('k2:nowa');
+             const p = T.centerOf('Plyta_bazowa'), box = new THREE.Box3().setFromObject(T.part('Plyta_bazowa'));
+             const cel = new THREE.Vector3(p.x + 0.08, box.max.y, p.z + 0.06);
+             T.pose('right', [cel.x, cel.y + 0.3, cel.z + 0.05], cel.toArray()); await T.frames(4);
+             await T.click('right', 'trigger'); await T.frames(3);
+             const k = V.edycjaKartki, n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+             const pk = k.root.getWorldPosition(new THREE.Vector3());
+             return { ile: V.kartki.length, nY: n.y, wys: pk.y - box.max.y };""")
+    check("kartka na ścianie części (celujesz w część i spust)", r["ile"] == 2 and r["nY"] > 0.95 and 0 < r["wys"] < 0.01, str(r))
+    page.screenshot(path=str(OUT / "screenshot_szkic2d.png"))
+    page.close()
+    ctx.close()
+    check("szkic 2D: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
 def test_szkicownik_browser(browser):
@@ -2075,7 +2230,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:

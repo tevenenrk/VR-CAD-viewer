@@ -92,6 +92,15 @@ Próg − / + gdy tło szare), **Krycie** 100 / 70 / 40 %, większe / mniejsze, 
 Zdjęcia z telefonu w formacie HEIC trzeba zapisać jako JPG. Na PC: przycisk „Wstaw zdjęcie” (z dysku), klik w zdjęcie = te same opcje + suwaki progu i wielkości.
 Zdjęcia nie są jeszcze zapamiętywane po zamknięciu programu (przyjdzie z zapisem `adnotacje.json`).
 
+**Szkic 2D na kartce:** narzędzie **Szkic 2D** (zakładka Narzędzia). Wybierz rozmiar (A3 / A2 / A1) i ustawienie
+(pionowo do Ciebie / poziomo jak stół / jak kontroler), spust = kartka staje przy rysiku; celujesz promieniem w część = kartka kładzie się na jej ścianie.
+Rysujesz kulką rysika przy kartce (do 3 cm przed / za nią): **im mocniej wciśnięty spust, tym grubsza i ciemniejsza kreska**.
+Rysiki: ołówek (luźny, półprzezroczysty), cienkopis (dokładny), marker, gumka (usuwa całe kreski aktywnej warstwy); 7 kolorów.
+**Warstwy:** na start „Szkic” (ołówek) i „Dokładny” (cienkopis), „+ Warstwa” (do 4); kwadrat = pokaż / ukryj, nazwa = rysuj na tej warstwie.
+Tło kartki (kalka) i kratka do wyłączenia. B cofa kreskę / gumkę / ukrycie warstwy. **„Gotowe — jeden element”**: kartka z całym rysunkiem
+chwyta się gripem jak jedna rzecz (porusza się razem z modelem); Wskaż + spust na kartce = okienko: Rysuj dalej, warstwy, tło, Usuń.
+Kartki nie są jeszcze zapisywane po zamknięciu programu (przyjdzie z `adnotacje.json`).
+
 **Manekin (postać człowieka w skali modelu):** zakładka Manekin → „Dodaj manekina” — staje obok modelu, na jego podłodze
 (przy „Na stół” jest mały jak model, w skali 1:1 ma prawdziwą wielkość — do sprawdzania zasięgów i ergonomii).
 Wzrost: 5 / 50 / 95 centyl (163 / 175 / 187 cm). Ustawianie gripem (przy kontrolerze pojawia się niebieska kulka uchwytu):
@@ -107,6 +116,11 @@ chwytasz **pięścią albo szczypnięciem** (kciuk + palec wskazujący); otwarci
 Z kontrolerami: grip = chwyć, lewa gałka = chodzenie, prawa gałka = obrót o 30°, A = zrzut ekranu (z perspektywy manekina), B = cofnij, **Y = wyjdź**.
 Bez kontrolerów: panel pokazuje się nad lewą dłonią, gdy obrócisz ją wnętrzem do siebie; klik = celowanie prawą dłonią + szczypnięcie.
 „Kalibruj: stań prosto” — stojąc prosto patrzysz z wysokości oczu manekina (np. sprawdzasz widok osoby niższej / wyższej).
+**Ręce zostają:** gdy jako manekin odłożysz dłonie albo weźmiesz kontrolery, ręce manekina zostają w ostatniej pozycji (względem ciała).
+Y = wyjście i ręce zostają tak, jak je ułożyłeś; spust kontrolera (nie na panelu) = ta ręka znów idzie za kontrolerem.
+**Kolizje (od pasa w górę):** części bez „Do manipulacji” są twarde — dłoń manekina zatrzymuje się na ich powierzchni (Twoja ręka idzie dalej,
+manekin nie), miejsce dotyku świeci na czerwono (kulka + czerwona część), kontroler wibruje mocniej, im głębiej wchodzisz, słychać stuknięcie.
+Ramiona, łokcie, tułów i głowa też dają sygnał (bez oporu). Przełącznik „Kolizje: TAK / NIE” w zakładce Manekin.
 Nogi: Stoi / Krok = stopy przestawiają się same, gdy idziesz; Siedzi / Klęczy / Kuca = nogi w tej pozycji. Po wyjściu manekin: zostaje w ostatniej pozycji,
 wraca na miejsce albo zostaje nowy manekin (przyciski „Po wyjściu”). Manekiny nie są jeszcze zapamiętywane po zamknięciu programu.
 W goglach Quest śledzenie dłoni musi być włączone (Ustawienia → Ruch / Śledzenie dłoni).
@@ -154,7 +168,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -254,12 +268,13 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `test/make_test_step.py` – generator złożenia testowego (CadQuery).
 - `panele3d.js` – wygląd paneli w 3D (ramka, świecąca krawędź, kropka celowania).
 - `manekin.js` – manekin (szkielet, IK, pozycje, wcielenie) i dłonie ze śledzenia dłoni.
+- `kartka.js` – Szkic 2D: kartka z warstwami, rysiki z naciskiem.
 - `docs/pomysly.md` – pomysły Roberta na dalsze kroki z oceną wykonalności.
 - `tla.js`, `tla/` – tła 360° (rysowane przez program + 2 zdjęcia, licencje w `tla/LICENCJE.md`).
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
-- `test/manekin_test.mjs` – testy manekina w Node (32 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (193 sprawdzenia, w tym manekin ze śledzeniem dłoni, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (205 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

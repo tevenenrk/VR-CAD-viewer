@@ -166,6 +166,8 @@ const RYSUNKI = {
   dlon: (c) => { c.beginPath(); c.roundRect(30, 46, 42, 40, 10); c.stroke();
                  for (const x of [36, 47, 58, 69]) linia(c, x, 50, x, x === 36 || x === 69 ? 26 : 16);
                  linia(c, 30, 64, 16, 48); },
+  // kartka ze szkicem (Szkic 2D)
+  kartka: (c) => { c.beginPath(); c.roundRect(14, 18, 72, 64, 5); c.stroke(); c.beginPath(); c.moveTo(24, 66); c.bezierCurveTo(36, 30, 52, 74, 76, 34); c.stroke(); },
   // pinezka
   przypnij: (c) => { c.beginPath(); c.arc(50, 32, 16, 0, Math.PI * 2); c.fill(); linia(c, 32, 52, 68, 52); linia(c, 50, 52, 50, 90); },
   // usuń białe tło: szachownica (przezroczystość) + kreska szkicu
