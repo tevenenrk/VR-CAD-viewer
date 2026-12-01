@@ -40,7 +40,7 @@ Przeglądarka modeli CAD (STEP / IGES / STL, np. eksport z SolidWorksa) w przegl
 | Lewa gałka ↑↓ | wielkość sfery chwytu (tryb Grupa) |
 
 Panel w goglach wisi kilka centymetrów nad lewym kontrolerem (kontroler go nie zasłania); wygląda jak przyrząd: ciemna płyta ze świecącą krawędzią,
-przyciski z ikonami pogrupowane w ramki, podświetlenie przy najechaniu. **Świecąca kropka pokazuje, gdzie celujesz**, a promień zmienia kolor nad panelem. Pięć zakładek:
+przyciski z ikonami pogrupowane w ramki, podświetlenie przy najechaniu. **Świecąca kropka pokazuje, gdzie celujesz**, a promień zmienia kolor nad panelem. Sześć zakładek (szósta: **Pakiet AI**, opis niżej):
 - **Narzędzia** – narzędzie (spust; jest tu też przycisk **Szkicownik**, który przełącza w tryb Szkicownika brył), chwytanie (grip) + „Grupuj zaznaczone / Rozgrupuj / Odznacz”, kolor, rozmiar, przekrój (Włącz / X / Y / Z / Odwróć / Tnij wszystko), zrzut, skala, resety.
 - **Widok** – **tło dookoła** (kafelki z podglądem: Bez tła, Szczyt góry, Kosmos, Niebo, Zachód słońca, Studio, Łąka o świcie, Planeta, „Z internetu ▸”, „Własne zdjęcie (Drive)”, „Obróć tło 45°”), **rozstrzelenie modelu** (− / + / Złóż), usuwanie rysunków / miar / komentarzy.
 - **Drzewo** – drzewo złożenia: kwadrat = pokaż/ukryj, kółko = półprzezroczysta, nazwa = wybierz część (świeci na pomarańczowo), „Pokaż wszystko”, „Tylko wybrana”, „Ukryj wybraną”.
@@ -92,6 +92,37 @@ Próg − / + gdy tło szare), **Krycie** 100 / 70 / 40 %, większe / mniejsze, 
 Zdjęcia z telefonu w formacie HEIC trzeba zapisać jako JPG. Na PC: przycisk „Wstaw zdjęcie” (z dysku), klik w zdjęcie = te same opcje + suwaki progu i wielkości.
 Zdjęcia nie są jeszcze zapamiętywane po zamknięciu programu (przyjdzie z zapisem `adnotacje.json`).
 
+**Pakiet dla AI:** zakładka **Pakiet AI** (gogle) albo sekcja „Pakiet dla AI” (PC) → „Zacznij pakiet”. Od teraz u góry widać pomarańczowy napis
+„● PAKIET AI” — **A (zrzut) zapisuje zdjęcie TYLKO do pakietu** (pomarańczowy błysk; zwykłe zrzuty się nie zmieniają), razem z położeniem
+i kierunkiem kamery, nazwą części na środku kadru i listą części w kadrze (działa też jako manekin — zdjęcie z jego oczu).
+„Rzuty standardowe” robi 7 rzutów prostokątnych (przód, tył, lewo, prawo, góra, 2 izometrie) na białym tle z podpisem „1 piksel = … mm” i podziałką 100 mm.
+„Napisz / dyktuj” = opis dla AI (klawiatura w goglach, klawiatura Quest albo głos). „Zapisz na Google Drive” tworzy folder
+`<projekt>/vr/pakiety_ai/<nazwa pakietu>/` (bez projektu: `Mój dysk/CAD VR Viewer/vr/pakiety_ai/…`): `zdjecia/`, `rzuty/`, `pakiet.json`
+(kamery, części z wymiarami w mm, grupy), `CZYTAJ_MNIE_AI.md` (opis i czego oczekujemy: analiza, scenariusz ruchu w JSON, uproszczony model jako bryły)
+i opcjonalnie `model/` (plik STEP / STL / GLB). „Pobierz ZIP” — to samo jako jeden plik, bez internetu. **Nic nie idzie do AI samo** —
+folder (albo ZIP) przesyłasz sam do wybranej AI (Claude, Gemini…), np. przeciągając pliki do okna czatu.
+
+**Szafa narzędziowa (biblioteka elementów standardowych):** przycisk „Szafa narzędziowa” (Menu w goglach, na PC obok „Dodaj plik”;
+w trybie „Otwórz: dodaj” / z Shiftem dokłada szafę do otwartego modelu). Link prosto do szafy: `https://tevenenrk.github.io/VR-CAD-viewer/?model=biblioteka/szafa_narzedziowa.glb`.
+Szafa 2,4 × 2,0 m (najlepiej oglądać w „Skala 1:1”), cztery tablice śrub M3–M14 × L 10–80 mm (co 10 mm):
+DIN 933 (łeb sześciokątny, ocynk), DIN 912 (łeb walcowy z gniazdem, czernione), DIN 7984 (łeb niski z gniazdem), DIN 7991 (łeb stożkowy z gniazdem);
+pod każdą śrubą rozmiar klucza (płaskiego albo imbusowego), z lewej „M8 / imbus 6”, u góry długości. Obok: klucze imbusowe DIN 911 (2–12),
+klucze płasko-oczkowe (5,5–22), wkrętaki płaskie (3–8) i krzyżowe (PH0–PH3), szczypce: kombinerki, półokrągłe, boczne, obcęgi, nastawne.
+Każda śruba i narzędzie to osobna część z nazwą (np. „DIN 912 M8x40 - imbus 6”) — Wskaż pokazuje nazwę, grip chwyta, spust przy trzymaniu = kopia.
+Modele uproszczone (gwint = gładki walec), wymiary łbów i kluczy z tabel DIN (DIN 933: M10 = 17, M12 = 19, M14 = 22).
+Pliki w `biblioteka/`: `*.glb` — do gogli (wczytuje się w sekundę), `szafa_narzedziowa.step` — do SolidWorksa (w goglach wczytuje się ponad minutę).
+Zestawy osobno (`sruby_DIN933.glb` … `narzedzia.glb`, `szafa_korpus.glb`) można dokładać przez „Dodaj plik” / Google Drive.
+Generator: `python biblioteka/generuj_szafe.py` (potrzebne `pip install cadquery`), wszystkie wymiary na górze pliku.
+
+**Szkic 2D na kartce:** narzędzie **Szkic 2D** (zakładka Narzędzia). Wybierz rozmiar (A3 / A2 / A1) i ustawienie
+(pionowo do Ciebie / poziomo jak stół / jak kontroler), spust = kartka staje przy rysiku; celujesz promieniem w część = kartka kładzie się na jej ścianie.
+Rysujesz kulką rysika przy kartce (do 3 cm przed / za nią): **im mocniej wciśnięty spust, tym grubsza i ciemniejsza kreska**.
+Rysiki: ołówek (luźny, półprzezroczysty), cienkopis (dokładny), marker, gumka (usuwa całe kreski aktywnej warstwy); 7 kolorów.
+**Warstwy:** na start „Szkic” (ołówek) i „Dokładny” (cienkopis), „+ Warstwa” (do 4); kwadrat = pokaż / ukryj, nazwa = rysuj na tej warstwie.
+Tło kartki (kalka) i kratka do wyłączenia. B cofa kreskę / gumkę / ukrycie warstwy. **„Gotowe — jeden element”**: kartka z całym rysunkiem
+chwyta się gripem jak jedna rzecz (porusza się razem z modelem); Wskaż + spust na kartce = okienko: Rysuj dalej, warstwy, tło, Usuń.
+Kartki nie są jeszcze zapisywane po zamknięciu programu (przyjdzie z `adnotacje.json`).
+
 **Manekin (postać człowieka w skali modelu):** zakładka Manekin → „Dodaj manekina” — staje obok modelu, na jego podłodze
 (przy „Na stół” jest mały jak model, w skali 1:1 ma prawdziwą wielkość — do sprawdzania zasięgów i ergonomii).
 Wzrost: 5 / 50 / 95 centyl (163 / 175 / 187 cm). Ustawianie gripem (przy kontrolerze pojawia się niebieska kulka uchwytu):
@@ -107,6 +138,11 @@ chwytasz **pięścią albo szczypnięciem** (kciuk + palec wskazujący); otwarci
 Z kontrolerami: grip = chwyć, lewa gałka = chodzenie, prawa gałka = obrót o 30°, A = zrzut ekranu (z perspektywy manekina), B = cofnij, **Y = wyjdź**.
 Bez kontrolerów: panel pokazuje się nad lewą dłonią, gdy obrócisz ją wnętrzem do siebie; klik = celowanie prawą dłonią + szczypnięcie.
 „Kalibruj: stań prosto” — stojąc prosto patrzysz z wysokości oczu manekina (np. sprawdzasz widok osoby niższej / wyższej).
+**Ręce zostają:** gdy jako manekin odłożysz dłonie albo weźmiesz kontrolery, ręce manekina zostają w ostatniej pozycji (względem ciała).
+Y = wyjście i ręce zostają tak, jak je ułożyłeś; spust kontrolera (nie na panelu) = ta ręka znów idzie za kontrolerem.
+**Kolizje (od pasa w górę):** części bez „Do manipulacji” są twarde — dłoń manekina zatrzymuje się na ich powierzchni (Twoja ręka idzie dalej,
+manekin nie), miejsce dotyku świeci na czerwono (kulka + czerwona część), kontroler wibruje mocniej, im głębiej wchodzisz, słychać stuknięcie.
+Ramiona, łokcie, tułów i głowa też dają sygnał (bez oporu). Przełącznik „Kolizje: TAK / NIE” w zakładce Manekin.
 Nogi: Stoi / Krok = stopy przestawiają się same, gdy idziesz; Siedzi / Klęczy / Kuca = nogi w tej pozycji. Po wyjściu manekin: zostaje w ostatniej pozycji,
 wraca na miejsce albo zostaje nowy manekin (przyciski „Po wyjściu”). Manekiny nie są jeszcze zapamiętywane po zamknięciu programu.
 W goglach Quest śledzenie dłoni musi być włączone (Ustawienia → Ruch / Śledzenie dłoni).
@@ -154,7 +190,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); szafa narzędziowa (śruby DIN, klucze, wkrętaki, szczypce) w GLB + STEP, wczytywanie plików GLB; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -254,12 +290,14 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `test/make_test_step.py` – generator złożenia testowego (CadQuery).
 - `panele3d.js` – wygląd paneli w 3D (ramka, świecąca krawędź, kropka celowania).
 - `manekin.js` – manekin (szkielet, IK, pozycje, wcielenie) i dłonie ze śledzenia dłoni.
+- `kartka.js` – Szkic 2D: kartka z warstwami, rysiki z naciskiem.
+- `biblioteka/` – szafa narzędziowa: `generuj_szafe.py` + `napisy.py` (CadQuery), gotowe pliki `*.glb` i `szafa_narzedziowa.step`.
 - `docs/pomysly.md` – pomysły Roberta na dalsze kroki z oceną wykonalności.
 - `tla.js`, `tla/` – tła 360° (rysowane przez program + 2 zdjęcia, licencje w `tla/LICENCJE.md`).
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
-- `test/manekin_test.mjs` – testy manekina w Node (32 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (193 sprawdzenia, w tym manekin ze śledzeniem dłoni, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (217 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, szafa narzędziowa GLB, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

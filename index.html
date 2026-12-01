@@ -55,6 +55,7 @@
   input[type=range] { width: 100%; }
   input[type=text], input[type=password], textarea { font: inherit; color: var(--fg); background: #15181d; border: 1px solid var(--line); border-radius: 8px; padding: 8px; width: 100%; }
   textarea { min-height: 70px; resize: vertical; }
+  #pkBadge { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #ff8a1f; color: #111; font-weight: 700; padding: 6px 14px; border-radius: 16px; display: none; z-index: 30; }
   #zdjBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #16222a; border: 1px solid #1f5d73; display: none; }
   #noteBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #26241a; border: 1px solid #6b5a1a; display: none; }
   #cloudFiles { margin-top: 6px; font-size: 13px; max-height: 260px; overflow: auto; }
@@ -71,11 +72,12 @@
   <h1>CAD VR Viewer <span>v0.5</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
-    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
+    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
     <label class="btn" for="fileAdd" title="Dokłada plik do tego, co już jest wczytane">Dodaj plik</label>
+    <button id="btnSzafa" title="Śruby DIN 933 / 912 / 7984 / 7991 M3–M14, klucze, wkrętaki, szczypce (z Shift: dołóż do modelu)">Szafa narzędziowa</button>
     <label class="btn" for="zdjFile" title="Zdjęcie albo szkic (JPG / PNG) jako płytka w przestrzeni">Wstaw zdjęcie</label>
     <input type="file" id="zdjFile" hidden multiple accept="image/*">
-    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl">
+    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
     <select id="quality" title="Dokładność siatki">
       <option value="niska">Siatka: niska (szybko)</option>
       <option value="srednia" selected>Siatka: średnia</option>
@@ -172,6 +174,16 @@
     <div class="small">Dłonie, stopy, głowę ustawiasz gripem w goglach (zakładka Manekin). Tam też „Wciel się” — patrzysz oczami manekina,
       a części oznaczone „Do manipulacji” chwytasz dłonią (kontroler albo własna dłoń).</div>
   </details>
+  <details id="pkBox"><summary>Pakiet dla AI <span id="pkStan"></span></summary>
+    <div class="small" style="margin-top:6px">Zdjęcia + rzuty + opis + lista części zapisane w folderze na Google Drive (albo ZIP). Nic nie jest wysyłane do AI automatycznie —
+      folder przesyłasz sam do wybranej AI. W trybie pakietu „Zrzut ekranu” trafia TYLKO do pakietu.</div>
+    <div class="row" style="margin-top:6px"><button id="pkStart" class="primary">Zacznij pakiet</button><button id="pkZdjecie">Zdjęcie do pakietu</button><button id="pkWidoki">Widoki standardowe</button></div>
+    <textarea id="pkOpis" placeholder="Opis dla AI: co pokazują zdjęcia, co ma się ruszać, czego oczekujesz…" style="margin-top:6px"></textarea>
+    <label class="row small"><input type="checkbox" id="pkModel" checked> Dołącz plik modelu (STEP / STL / GLB)</label>
+    <div class="row"><button id="pkZapisz">Zapisz na Google Drive</button><button id="pkZip">Pobierz ZIP</button><button id="pkUsunOst">Usuń ostatnie zdjęcie</button><button id="pkAnuluj">Anuluj pakiet</button></div>
+    <div id="pkInfo" class="small"></div>
+  </details>
+  <div id="pkBadge">● PAKIET AI — zdjęcia idą do pakietu</div>
   <details id="cloudBox"><summary>Chmura (Google Drive): <span id="cloudState">niepołączony</span></summary>
     <div class="row" style="margin-top:6px">
       <button id="cloudConnect" class="primary">Połącz z Google Drive</button>
@@ -239,6 +251,7 @@ import { rysujIkone, tloPanelu, tloPrzycisku } from './ikony.js';
 import { dodajRamke, ustawRysowanieRamki, utworzKropke, ustawKropke, WYGLAD } from './panele3d.js';
 import { TLA, TLA_NET, generujTlo, urlPliku, urlNet } from './tla.js';
 import { Manekin, DlonSledzona, MANEKIN, POZY_NOG, POZY_RAK } from './manekin.js';
+import { Kartka, KARTKA } from './kartka.js';
 
 // ============================================================================
 // KONFIGURACJA
@@ -307,6 +320,7 @@ const CONFIG = {
   OKNO_W_GORE: 0.07,           // i tyle wyżej niż linia od oczu do części (m), żeby jej nie zasłaniało
   ROZSTRZEL_KROK: 0.1,         // rozstrzelenie modelu: części odsuwają się od środka o tyle × swoja odległość od środka (na klik)
   ROZSTRZEL_MAX: 2,
+  SZAFA_URL: 'biblioteka/szafa_narzedziowa.glb',   // przycisk „Szafa narzędziowa” (generator: biblioteka/generuj_szafe.py)
   STL_M_NA_JEDNOSTKE: 0.001,   // STL nie zapisuje jednostek: 1 jednostka pliku = 1 mm
   SZKIC_GRUPA: 'Szkicownik',   // gałąź drzewa z bryłami zatwierdzonymi w Szkicowniku
   ZAPIS_NAZWA_ZLOZENIA: 'Zlozenie', // nazwa złożenia w zapisanym STEP, gdy wczytano kilka plików
@@ -352,8 +366,13 @@ const CONFIG = {
   DRIVE_SCOPE: 'https://www.googleapis.com/auth/drive',
   DRIVE_DEFAULT_FOLDER: 'CAD VR Viewer',  // folder w „Mój dysk”, gdy nie wybrano folderu projektu
   DRIVE_SHOTS_PATH: ['vr', 'screeny'],    // zrzuty: <folder projektu>/vr/screeny
+  DRIVE_PAKIETY_PATH: ['vr', 'pakiety_ai'],   // pakiety dla AI: <folder projektu>/vr/pakiety_ai/<nazwa pakietu>/
+  DRIVE_PROSTY_MAX_B: 4.5e6,              // większe pliki idą na Drive „w kawałkach” (wysyłka wznawialna)
+  PAKIET_WIDOK_W: 1600, PAKIET_WIDOK_H: 1200,   // widoki standardowe (rzuty) w pakiecie dla AI
+  PAKIET_TLO: 0xffffff,                   // tło widoków standardowych (białe = czytelne dla AI)
+  PAKIET_KOLOR: 0xff8a1f,                 // błysk i napis „PAKIET AI” — widać, że zdjęcie idzie do pakietu
   DRIVE_CAD_FOLDER: 'cad',                // plik otwarty z <projekt>/cad → folder projektu = <projekt>
-  OPEN_EXT: ['step', 'stp', 'iges', 'igs'],
+  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf'],
   NATIVE_EXT: ['sldprt', 'sldasm', 'slddrw'],  // SolidWorks — przeglądarka nie umie ich otworzyć
   RECENT_MAX: 6,               // ile ostatnich plików pamiętać w przeglądarce (do otwarcia z menu w goglach)
 
@@ -375,6 +394,16 @@ const CONFIG = {
   KONTROLER_NA_DLON_POZ: [0, 0, 0.06], // nadgarstek względem środka uchwytu kontrolera (m)
   PANEL_DLON_POZ: [0, -0.07, -0.17],   // panel nad lewą dłonią przy śledzeniu dłoni (układ nadgarstka, m)
   PANEL_DLON_PROG: 0.55,          // panel widać, gdy wnętrze lewej dłoni zwrócone jest do oczu (0–1)
+  // Kolizje manekina (wcielenie) z częściami, których nie wolno ruszać — od pasa w górę
+  KOLIZJE: true,                  // domyślnie włączone (przełącznik w zakładce Manekin)
+  KOLIZJA_DLON_R: 0.035,          // promień dłoni (m): dłoń manekina zatrzymuje się na powierzchni części (opór)
+  KOLIZJA_KOLOR: 0xff2020,        // miejsce kolizji świeci na czerwono
+  KOLIZJA_WIBRACJA_CO_S: 0.06,    // wibracja kontrolera co tyle sekund, dopóki trwa kolizja
+  KOLIZJA_DZWIEK: true,
+  KOLIZJA_DZWIEK_CO_S: 0.4,       // stuknięcie przy pierwszym dotyku, potem co tyle sekund
+  // Szkic 2D na kartce (narzędzie „Szkic 2D”)
+  KARTKA_ZASIEG_M: 0.03,          // rysik rysuje, gdy jest najwyżej tyle przed / za kartką
+  KARTKA_PROG_NACISKU: 0.04,      // spust wciśnięty mniej niż tyle = nie rysuje
   // Zdjęcia i szkice w przestrzeni (z Google Drive albo z dysku)
   ZDJECIE_SZER_M: 0.4,         // szerokość nowego zdjęcia w goglach (m)
   ZDJECIE_ODLEGLOSC_M: 0.7,    // nowe zdjęcie staje tyle przed oczami
@@ -410,7 +439,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'btnSzafa', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -440,7 +469,7 @@ const S = {                                   // ustawienia narzędzi (panel w g
   belka: { ksztalt: 'prostokat', a: CONFIG.BELKA_A_MM, b: CONFIG.BELKA_B_MM, d: CONFIG.BELKA_D_MM },
   paletteVisible: true,
 };
-const TOOLS = { wskaz: 'Wskaż', rysuj: 'Rysuj', belka: 'Belka', gumka: 'Gumka', miarka: 'Miarka', kolor: 'Kolor', komentarz: 'Komentarz', przekroj: 'Przekrój' };
+const TOOLS = { wskaz: 'Wskaż', rysuj: 'Rysuj', szkic2d: 'Szkic 2D', belka: 'Belka', gumka: 'Gumka', miarka: 'Miarka', kolor: 'Kolor', komentarz: 'Komentarz', przekroj: 'Przekrój' };
 const GRABS = { model: 'Cały model', czesc: 'Część', grupa: 'Sfera' };
 
 let strokes = [], measures = [], notes = [], undoStack = [];
@@ -460,7 +489,7 @@ const clientId = () => settings.clientId || CONFIG.GOOGLE_CLIENT_ID;
 const geminiModel = () => settings.geminiModel || CONFIG.GEMINI_MODEL;
 let twoHand = null;
 let shotPending = false;
-const frameHL = { hover: new Set(), point: new Set(), held: new Set() };
+const frameHL = { hover: new Set(), point: new Set(), held: new Set(), kolizja: new Set() };
 let hlApplied = new Map();
 
 // wektory/macierze pomocnicze (bez tworzenia nowych w każdej klatce)
@@ -590,6 +619,7 @@ function detectFormat(name) {
   if (ext === 'step' || ext === 'stp') return 'step';
   if (ext === 'iges' || ext === 'igs') return 'iges';
   if (ext === 'stl') return 'stl';
+  if (ext === 'glb' || ext === 'gltf') return 'glb';
   return null;
 }
 
@@ -617,13 +647,59 @@ async function parseStl(buffer, name) {
            meshes: [{ name: name.replace(/\.[^.]+$/, ''), color: null, attributes: { position: { array: pos }, normal: g.attributes.normal ? { array: g.attributes.normal.array } : undefined }, index: { array: idx } }] };
 }
 
-async function loadUrl(url) {
+// GLB / glTF (siatki z nazwami i kolorami, np. biblioteka/szafa_narzedziowa.glb) → ten sam układ danych, co wynik OpenCascade.
+// Wczytuje się w sekundy także przy setkach części (STEP z setkami części liczy się w goglach minutami).
+async function parseGlb(buffer) {
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+  const gltf = await new Promise((ok, zle) => new GLTFLoader().parse(ab, '', ok, zle));
+  gltf.scene.updateMatrixWorld(true);
+  const meshes = [];
+  const nazwa = (o) => {                         // oryginalna nazwa z pliku (wczytywanie zamienia spacje na „_”)
+    const a = gltf.parser.associations.get(o);
+    const n = a && a.nodes !== undefined ? gltf.parser.json.nodes[a.nodes] : null;
+    return (n && n.name) || o.name || '';
+  };
+  const siatka = (o) => {                        // geometria w układzie modelu (metry), indeksy zawsze 32-bitowe
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    const n = g.attributes.position.count;
+    const idx = g.index ? Uint32Array.from(g.index.array) : Uint32Array.from({ length: n }, (_, i) => i);
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    meshes.push({ name: nazwa(o), color: mat && mat.color ? [mat.color.r, mat.color.g, mat.color.b] : null,
+                  attributes: { position: { array: Float32Array.from(g.attributes.position.array) },
+                                normal: g.attributes.normal ? { array: Float32Array.from(g.attributes.normal.array) } : undefined },
+                  index: { array: idx } });
+    g.dispose();
+    return meshes.length - 1;
+  };
+  const wezel = (o) => {
+    if (o.isMesh) return { name: nazwa(o), meshes: [siatka(o)], children: [] };
+    const w = { name: nazwa(o), meshes: [], children: [] };
+    for (const ch of o.children) {
+      const as = gltf.parser.associations.get(ch);
+      const prymityw = ch.isMesh && !ch.children.length && (!as || as.nodes === undefined);   // siatka z kilkoma kolorami = jedna część
+      if (prymityw) w.meshes.push(siatka(ch));
+      else w.children.push(wezel(ch));
+    }
+    return w;
+  };
+  const root = gltf.scene.children.length === 1 ? wezel(gltf.scene.children[0]) : wezel(gltf.scene);
+  return { success: true, root, meshes };
+}
+
+// szafa narzędziowa z folderu biblioteka/ obok strony (dodaj = dołóż do otwartego modelu)
+function wczytajSzafe(dodaj) {
+  say('Wczytywanie szafy narzędziowej…');
+  return loadUrl(CONFIG.SZAFA_URL, { dodaj });
+}
+
+async function loadUrl(url, opcje = {}) {
   try {
     setStatus('Pobieranie: ' + url);
     const resp = await fetch(url);
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const buf = new Uint8Array(await resp.arrayBuffer());
-    await loadBuffer(buf, decodeURIComponent(url.split('/').pop().split('?')[0]));
+    await loadBuffer(buf, decodeURIComponent(url.split('/').pop().split('?')[0]), undefined, opcje);
   } catch (e) {
     setStatus('Nie udało się pobrać pliku: ' + e.message);
   }
@@ -636,7 +712,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   if (!format) {
     const msg = CONFIG.NATIVE_EXT.includes(extOf(name))
       ? `„${name}” to plik SolidWorksa — przeglądarka nie umie go otworzyć. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`
-      : `„${name}” to nie STEP/IGES/STL. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
+      : `„${name}” to nie STEP/IGES/STL/GLB. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
     setStatus(msg); say(msg);
     return;
   }
@@ -655,7 +731,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   setButtons(false);
   const t0 = performance.now();
   try {
-    const result = format === 'stl' ? await parseStl(buffer, name) : await parseCad(buffer, format, params);
+    const result = format === 'stl' ? await parseStl(buffer, name) : format === 'glb' ? await parseGlb(buffer) : await parseCad(buffer, format, params);
     if (!result || !result.success) throw new Error('plik uszkodzony lub nieobsługiwany');
     if (!dodaj) { modelName = name.replace(/\.[^.]+$/, ''); pliki = []; }
     loadInfo = { name, secs: 0, stats: null };
@@ -883,6 +959,7 @@ function clearModel() {
   setSelected(null);
   hlApplied = new Map();
   label.sprite.visible = false;
+  kartki.forEach((k) => k.dispose()); kartki = []; edycjaKartki = null;
   strokes = []; measures = []; notes = []; undoStack = []; visibleCache = null;
   grupyCzesci = []; S.wiele = false;
   rozstrzel.f = 0; syncRozstrzelUI();
@@ -957,9 +1034,9 @@ function hideObjects(objs) {
 let grupyCzesci = [], licznikGrupCzesci = 0;
 const grupaCzesci = (p) => (p && p.grupa ? grupyCzesci.find((g) => g.id === p.grupa) || null : null);
 // element, który może być w grupie: część (mesh.userData.part) albo rysunek (stroke.root.userData.stroke)
-const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || mesh.userData.zdjecie || null : null);
+const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || mesh.userData.zdjecie || mesh.userData.kartka || null : null);
 const elementyGrupy = (id) => [...parts.filter((q) => q.grupa === id).map((q) => q.mesh), ...strokes.filter((x) => x.grupa === id).map((x) => x.root),
-                                ...zdjecia.filter((z) => z.grupa === id).map((z) => z.root)];
+                                ...zdjecia.filter((z) => z.grupa === id).map((z) => z.root), ...kartki.filter((k) => k.grupa === id).map((k) => k.root)];
 function czlonkowieGrupy(mesh) {
   const o = obiektGrupy(mesh);
   if (!o || !o.grupa) return mesh ? [mesh] : [];
@@ -972,7 +1049,7 @@ function rozszerzOGrupy(meshes) {             // chwyt części z grupy = cała 
 }
 function sprzatnijGrupyCzesci() {
   for (const g of [...grupyCzesci]) {
-    const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id), ...zdjecia.filter((z) => z.grupa === g.id)];
+    const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id), ...zdjecia.filter((z) => z.grupa === g.id), ...kartki.filter((k) => k.grupa === g.id)];
     if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); }
   }
   odswiezGrupyWDrzewie();
@@ -1279,12 +1356,14 @@ const HL = {
   point: [CONFIG.HIGHLIGHT_RGB, CONFIG.HIGHLIGHT_INTENSITY],
   hover: [CONFIG.GRAB_RGB, 0.3],
   held:  [CONFIG.GRAB_RGB, 0.65],
+  kolizja: [CONFIG.KOLIZJA_KOLOR, 0.9],
 };
 
 function setEmissive(mesh, key) {
   const [hex, intensity] = key ? HL[key] : [0x000000, 1];
   if (mesh.userData.zdjecie) { mesh.userData.zdjecie.podswietl(key ? hex : null); return; }   // zdjęcie: świeci ramka
-  for (const m of mats(mesh)) { if (!m.emissive) continue; m.emissive.setHex(hex); m.emissiveIntensity = intensity; }
+  if (mesh.userData.kartka) { mesh.userData.kartka.podswietl(key ? hex : null); return; }     // kartka: kolor tła
+  for (const m of mats(mesh)) { if (!m || !m.emissive) continue; m.emissive.setHex(hex); m.emissiveIntensity = intensity; }
 }
 
 // Raz na klatkę: zbiera, co ma być podświetlone, i zmienia tylko różnice
@@ -1294,10 +1373,11 @@ function updateHighlights() {
   for (const m of frameHL.hover) want.set(m, 'hover');
   for (const m of frameHL.point) want.set(m, 'point');
   for (const m of frameHL.held) want.set(m, 'held');
+  for (const m of frameHL.kolizja) want.set(m, 'kolizja');
   for (const [m] of hlApplied) if (!want.has(m)) setEmissive(m, null);
   for (const [m, k] of want) if (hlApplied.get(m) !== k) setEmissive(m, k);
   hlApplied = want;
-  frameHL.hover.clear(); frameHL.point.clear(); frameHL.held.clear();
+  frameHL.hover.clear(); frameHL.point.clear(); frameHL.held.clear(); frameHL.kolizja.clear();
 }
 
 function paintMeshes(meshes, color) {
@@ -1394,11 +1474,28 @@ function wZasiegu(center) {
     const cz = partsInSphere(center, CONFIG.PART_GRAB_RADIUS, true), dCz = partsInSphere.odl;
     const rs = rysunkiWSferze(center, CONFIG.PART_GRAB_RADIUS, true);
     const zd = zdjeciaWSferze(center, CONFIG.PART_GRAB_RADIUS, true);
-    const kand = [[cz, cz.length ? dCz : Infinity], [rs.lista, rs.odl], [zd.lista, zd.odl]].sort((a, b) => a[1] - b[1]);
+    const ka = kartkiWSferze(center, CONFIG.PART_GRAB_RADIUS, true);
+    const kand = [[cz, cz.length ? dCz : Infinity], [rs.lista, rs.odl], [zd.lista, zd.odl], [ka.lista, ka.odl]].sort((a, b) => a[1] - b[1]);
     return rozszerzOGrupy(kand[0][0].length ? kand[0][0] : []);
   }
   return rozszerzOGrupy([...partsInSphere(center, S.sphere, false), ...rysunkiWSferze(center, S.sphere, false).lista,
-                         ...zdjeciaWSferze(center, S.sphere, false).lista]);
+                         ...zdjeciaWSferze(center, S.sphere, false).lista, ...kartkiWSferze(center, S.sphere, false).lista]);
+}
+
+// Kartki (Szkic 2D) w zasięgu: odległość od prostokąta kartki
+function kartkiWSferze(center, radius, single) {
+  const out = [];
+  let best = null, bestD = Infinity;
+  for (const k of kartki) {
+    if (!isVisibleDeep(k.root)) continue;
+    k.root.updateMatrixWorld();
+    const lp = k.root.worldToLocal(center.clone());
+    const najbl = new THREE.Vector3(clamp(lp.x, -k.szer / 2, k.szer / 2), clamp(lp.y, -k.wys / 2, k.wys / 2), 0);
+    const d = k.root.localToWorld(najbl).distanceTo(center);
+    if (d > radius) continue;
+    if (single) { if (d < bestD) { bestD = d; best = k.root; } } else out.push(k.root);
+  }
+  return { lista: single ? (best ? [best] : []) : out, odl: bestD };
 }
 
 // Zdjęcia w zasięgu (nieprzypięte, widoczne): odległość od prostokąta zdjęcia
@@ -2033,7 +2130,8 @@ function cofnijWpis(u) {
     if (u.obj instanceof Stroke && u.obj.grupa) sprzatnijGrupyCzesci();
     if (u.obj instanceof Manekin) { if (wybranyManekin === u.obj) wybranyManekin = manekiny[manekiny.length - 1] || null; odswiezManekinyPC(); }
     say(u.obj instanceof Stroke ? 'Cofnięto rysunek' : u.obj instanceof Note ? 'Cofnięto komentarz' : u.obj instanceof Zdjecie ? 'Cofnięto zdjęcie'
-      : u.obj instanceof Manekin ? 'Cofnięto: ' + u.obj.nazwa : 'Cofnięto pomiar');
+      : u.obj instanceof Manekin || u.obj instanceof Kartka ? 'Cofnięto: ' + u.obj.nazwa : 'Cofnięto pomiar');
+    if (u.obj instanceof Kartka && edycjaKartki === u.obj) edycjaKartki = null;
   } else if (u.type === 'remove') {
     u.objs.forEach((o) => { (o.rodzic || annoRoot).add(o.root); u.list.push(o); });
     if (u.objs.some((o) => o instanceof Manekin)) { wybranyManekin = u.objs[0]; odswiezManekinyPC(); }
@@ -2068,6 +2166,12 @@ function cofnijWpis(u) {
     u.m.ustawStan(u.prev);
     odswiezManekinyPC();
     say('Cofnięto: ' + u.m.nazwa);
+  } else if (u.type === 'kartka') {              // kreska / gumka na kartce
+    u.k.cofnij(u.a);
+    say('Cofnięto: ' + (u.a.typ === 'gumka' ? 'gumka' : 'kreska'));
+  } else if (u.type === 'kartkaWid') {
+    u.k.ustawWidocznosc(u.i, u.prev);
+    say('Cofnięto: warstwa ' + (u.prev ? 'widoczna' : 'ukryta'));
   } else if (u.type === 'manip') {
     u.items.forEach(({ p, prev }) => { p.manipulacja = prev; });
     say('Cofnięto: do manipulacji');
@@ -2093,8 +2197,8 @@ function cofnijWpis(u) {
 const PAL = { W: 1024, H: 1240, PAD: 28, GAP: 14, TREE_ROWS: 10, LIST_ROWS: 9 };
 const pal = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', msg: '',
               page: 'narzedzia', returnPage: 'narzedzia', menuView: 'glowne', widokView: 'glowne', treeScroll: 0, listScroll: 0 };
-const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', menu: 'Menu' };
-const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', menu: 'menu' };
+const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', pakiet: 'Pakiet AI', menu: 'Menu' };
+const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', pakiet: 'pakiet', menu: 'menu' };
 // Przyciski, które muszą zadziałać w chwili naciśnięcia spustu (przeglądarka wymaga „gestu użytkownika”)
 const GESTURE_IDS = new Set(['xr:vr', 'xr:ar', 'xr:exit', 'kb:system', 'kb:voice']);
 
@@ -2157,7 +2261,7 @@ function layoutPalette() {
   if (pal.page === 'narzedzia') {
     const T = (id) => ({ id: 'tool:' + id, text: TOOLS[id], icon: id, active: S.tool === id });
     card(112, 318, 'Narzędzie — spust');
-    row(152, 124, [T('wskaz'), T('rysuj'), T('belka'), T('gumka'), T('miarka')], IN0, IN1);
+    row(152, 124, [T('wskaz'), T('rysuj'), { ...T('szkic2d'), icon: 'kartka', flex: 1.1 }, T('belka'), T('gumka'), T('miarka')], IN0, IN1);
     row(290, 124, [T('kolor'), T('komentarz'), T('przekroj'), { id: 'tryb:szkicownik', text: 'Szkicownik', icon: 'szkicownik', flex: 1.15 },
                    { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' }], IN0, IN1);
     card(444, 246, 'Chwytanie — grip (części, grupy i rysunki)');
@@ -2214,6 +2318,64 @@ function layoutPalette() {
     card(916, 168, 'Porządki');
     row(954, 96, [{ id: 'clear:strokes', text: 'Usuń rysunki', icon: 'usun' }, { id: 'clear:measures', text: 'Usuń miary', icon: 'usun' },
                   { id: 'clear:notes', text: 'Usuń komentarze', icon: 'usun' }], IN0, IN1);
+  } else if (pal.page === 'szkic2d') {
+    const k = edycjaKartki;
+    card(112, 206, k ? `Kartka: ${k.nazwa} (${k.rozmiar}) — ${k.ileKresek()} kresek` : 'Nowa kartka: spust = postaw (celuj w część = na jej ścianie)');
+    row(150, 74, [...Object.keys(KARTKA.ROZMIARY).map((r) => ({ id: 'k2:rozmiar:' + r, text: r, active: kartkaStan.rozmiar === r })),
+                  { id: 'k2:tlo', text: 'Tło kartki', active: !!k && k.tloWidoczne, disabled: !k, flex: 1.3 }, { id: 'k2:kratka', text: 'Kratka', active: !!k && k.kratka, disabled: !k || !k.tloWidoczne }], IN0, IN1);
+    row(236, 70, [{ id: 'k2:orient:doMnie', text: 'Pionowo, do mnie', active: kartkaStan.orient === 'doMnie', flex: 1.4 },
+                  { id: 'k2:orient:poziomo', text: 'Poziomo (stół)', active: kartkaStan.orient === 'poziomo', flex: 1.2 },
+                  { id: 'k2:orient:kontroler', text: 'Jak kontroler', active: kartkaStan.orient === 'kontroler', flex: 1.1 }], IN0, IN1);
+    card(332, 146, 'Rysik — mocniej wciśnięty spust = grubiej i ciemniej');
+    row(370, 92, Object.entries(KARTKA.RYSIKI).map(([r, d]) => ({ id: 'k2:rysik:' + r, text: d.nazwa, icon: r === 'gumka' ? 'gumka' : 'rysuj', active: kartkaStan.rysik === r })), IN0, IN1);
+    card(492, 124, 'Kolor');
+    row(528, 74, KARTKA.KOLORY.map((color, i) => ({ id: 'k2:kolor:' + i, kind: 'swatch', color, active: kartkaStan.kolor === color })), IN0, IN1);
+    card(630, 320, 'Warstwy — kwadrat = pokaż / ukryj, nazwa = rysuj na tej warstwie');
+    if (!k) info(676, 'Najpierw postaw kartkę spustem', 48, 'left', '#9aa0a6');
+    else {
+      k.warstwy.forEach((w, i) => {
+        const y = 668 + i * 56;
+        B.push({ kind: 'check', id: 'k2:wid:' + i, checked: w.widoczna, x: IN0, y, w: 50, h: 50 });
+        B.push({ kind: 'item', id: 'k2:warstwa:' + i, text: `${i + 1}. ${w.nazwa} · ${KARTKA.RYSIKI[w.rysik].nazwa} · ${w.kreski.length}`, active: k.aktywna === i, dim: !w.widoczna,
+                 x: IN0 + 62, y, w: IN1 - IN0 - 62, h: 50 });
+      });
+      row(668 + KARTKA.MAX_WARSTW * 56 + 2, 50, [{ id: 'k2:nowaWarstwa', text: '+ Warstwa', disabled: k.warstwy.length >= KARTKA.MAX_WARSTW }], IN0, IN1);
+    }
+    card(964, 168, '');
+    row(990, 112, [{ id: 'k2:nowa', text: 'Nowa kartka', icon: 'kartka', disabled: !k }, { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' },
+                   { id: 'k2:gotowe', text: 'Gotowe — jeden element', icon: 'ok', disabled: !k, flex: 1.8 }], IN0, IN1);
+  } else if (pal.page === 'pakiet') {
+    const pk = pakiet.aktywny;
+    if (!pk) {
+      card(112, 300, 'Pakiet dla AI — zapis na Twój Google Drive');
+      info(152, 'Zbierasz zdjęcia, rzuty i opis w jeden folder na Drive.', 40);
+      info(194, 'Nic nie idzie do AI samo — folder przesyłasz sam.', 40);
+      info(236, 'W trybie pakietu A (zrzut) zapisuje zdjęcie TYLKO do pakietu.', 40, 'left', '#ffb15c');
+      row(292, 100, [{ id: 'pk:start', text: 'Zacznij pakiet', icon: 'pakiet', flex: 2 }], IN0, IN1);
+      card(426, 150, 'Ostatni zapisany pakiet');
+      info(466, pakiet.ostatni || '—', 44, 'left', pakiet.ostatni ? '#8be28b' : '#9aa0a6');
+      info(510, 'Folder: ' + pakietCelTekst(), 40, 'left', '#9aa0a6');
+    } else {
+      card(112, 230, 'Pakiet: ' + pk.nazwa);
+      info(150, `Twoje zdjęcia: ${pk.zdjecia.length} · rzuty: ${pk.widoki.length} · opis: ${pk.komentarz ? 'jest' : 'brak'}`, 40, 'left', '#ffb15c');
+      row(200, 124, [{ id: 'pk:zdjecie', text: 'Zdjęcie do pakietu (A)', icon: 'zrzut', flex: 1.5 },
+                     { id: 'pk:widoki', text: pk.widoki.length ? 'Rzuty od nowa' : 'Rzuty standardowe (7)', icon: 'model', flex: 1.5 },
+                     { id: 'pk:usunOst', text: 'Usuń ostatnie', icon: 'usun', disabled: !pk.zdjecia.length }], IN0, IN1);
+      card(356, 250, 'Opis dla AI (co ma zrobić, co się rusza)');
+      const op = pk.komentarz || 'brak opisu — kliknij „Napisz / dyktuj”';
+      info(394, op.slice(0, 58), 40, 'left', pk.komentarz ? '#ffffff' : '#9aa0a6');
+      info(436, op.slice(58, 116), 40, 'left', '#ffffff');
+      row(492, 96, [{ id: 'pk:opis', text: 'Napisz / dyktuj', icon: 'komentarz', flex: 1.6 }, { id: 'pk:opisCzysc', text: 'Wyczyść', icon: 'usun', disabled: !pk.komentarz }], IN0, IN1);
+      card(620, 150, 'Do pakietu dołącz');
+      row(658, 96, [{ id: 'pk:model', text: 'Plik modelu: ' + (pakiet.opcje.model ? 'TAK' : 'NIE'), active: pakiet.opcje.model, disabled: !pliki.length },
+                    { id: 'pk:tlo', text: 'Tło rzutów: ' + (pakiet.opcje.tloBiale ? 'białe' : 'jak w goglach'), active: pakiet.opcje.tloBiale }], IN0, IN1);
+      card(784, 340, 'Zapis');
+      info(822, 'Folder: ' + pakietCelTekst() + '/' + pk.nazwa, 40, 'left', '#9aa0a6');
+      row(868, 108, [{ id: 'pk:zapisz', text: pakiet.zapis ? 'Zapisuję…' : 'Zapisz na Google Drive', icon: 'chmura', disabled: !drive.connected || pakiet.zapis || !(pk.zdjecia.length + pk.widoki.length), flex: 1.8 },
+                     { id: 'pk:zip', text: 'Pobierz ZIP', icon: 'pobierz', disabled: pakiet.zapis || !(pk.zdjecia.length + pk.widoki.length) }], IN0, IN1);
+      info(990, pakiet.status || (drive.connected ? 'Gotowe do zapisu' : 'Google Drive niepołączony — połącz na PC (Chmura) albo pobierz ZIP'), 40, 'left', pakiet.zapis ? '#ffb15c' : '#9aa0a6');
+      row(1040, 80, [{ id: 'pk:anuluj', text: pakiet.anulujT > performance.now() ? 'Na pewno? Kliknij jeszcze raz' : 'Anuluj pakiet', icon: 'anuluj', disabled: pakiet.zapis }], IN0, IN1);
+    }
   } else if (pal.page === 'manekin') {
     const m = wybranyManekin;
     card(112, 250, 'Manekiny' + (manekiny.length ? ` (${manekiny.length})` : ' — postać człowieka w skali modelu'));
@@ -2235,9 +2397,10 @@ function layoutPalette() {
     info(838, wciel ? 'Jesteś manekinem: chwytasz tylko części „Do manipulacji”' : 'Grip na dłoni / stopie / miednicy / tułowiu / głowie = ustaw · B = cofnij', 40, 'left', '#9aa0a6');
     const nAkt = parts.filter((p) => p.manipulacja).length;
     card(902, 230, `Wcielenie · części do manipulacji: ${nAkt}`);
-    row(940, 92, wciel ? [{ id: 'mk:wyjdz', text: 'Wyjdź (Y)', icon: 'wyjdz', flex: 1.2 }, { id: 'mk:kalibruj', text: 'Kalibruj: stań prosto', icon: 'skala', flex: 1.6 }]
-                       : [{ id: 'mk:wciel', text: 'Wciel się  ▸', icon: 'gogle', disabled: !m || !renderer.xr.isPresenting, flex: 1.6 },
-                          { id: 'noop', kind: 'info', text: nAkt ? 'Oczy manekina = Twoje oczy' : 'Oznacz części: okienko → Do manipulacji', flex: 2.2 }], IN0, IN1);
+    const kolBtn = { id: 'mk:kolizje', text: 'Kolizje: ' + (mkStan.kolizje ? 'TAK' : 'NIE'), active: mkStan.kolizje, flex: 1.1 };
+    row(940, 92, wciel ? [{ id: 'mk:wyjdz', text: 'Wyjdź (Y)', icon: 'wyjdz', flex: 1.1 }, { id: 'mk:kalibruj', text: 'Kalibruj: stań prosto', icon: 'skala', flex: 1.5 }, kolBtn]
+                       : [{ id: 'mk:wciel', text: 'Wciel się  ▸', icon: 'gogle', disabled: !m || !renderer.xr.isPresenting, flex: 1.3 }, kolBtn,
+                          { id: 'noop', kind: 'info', text: nAkt ? 'Oczy manekina = Twoje oczy' : 'Oznacz: okienko → Do manipulacji', flex: 2 }], IN0, IN1);
     row(1044, 78, [{ id: 'noop', kind: 'info', text: 'Po wyjściu:', flex: 0.9 },
                    ...[['zostaw', 'Zostaje'], ['wroc', 'Wraca'], ['nowy', 'Nowy manekin']].map(([k, t]) => ({ id: 'mk:po:' + k, text: t, active: mkStan.poWyjsciu === k }))], IN0, IN1);
   } else if (pal.page === 'drzewo') {
@@ -2284,7 +2447,8 @@ function layoutPalette() {
     card(112, 250, 'Plik' + (pliki.length > 1 ? ` — złożenie z ${pliki.length} plików` : ''));
     row(152, 98, [{ id: 'menu:drive', text: 'Google Drive', icon: 'chmura' }, { id: 'menu:recent', text: 'Ostatnie', icon: 'plik' },
                   { id: 'menu:zdjecie', text: 'Zdjęcie / szkic', icon: 'zdjecie', disabled: !drive.connected },
-                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 }], IN0, IN1);
+                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 },
+                  { id: 'menu:szafa', text: 'Szafa narzędziowa', icon: 'narzedzia', flex: 1.15 }], IN0, IN1);
     row(262, 86, [{ id: 'otw:zastap', text: 'Otwórz: zastąp', active: !pal.dodawanie }, { id: 'otw:dodaj', text: 'Otwórz: dodaj', active: !!pal.dodawanie },
                   { id: 'zapis:pobierz', text: 'Zapisz STEP', icon: 'zapisz', disabled: !parts.length },
                   { id: 'zapis:drive', text: 'STEP na Drive', icon: 'chmura', disabled: !parts.length || !drive.connected }], IN0, IN1);
@@ -2371,6 +2535,8 @@ function footerText() {
   if (pal.page === 'widok') return 'Tło widać w VR (w AR widzisz pokój) · B – cofnij';
   if (wciel) return 'Y – wyjdź · lewa gałka – chodź · prawa – obrót · A – zrzut';
   if (pal.page === 'manekin') return 'Grip na dłoni / stopie / miednicy = ustaw manekina · B – cofnij';
+  if (pal.page === 'pakiet') return pakiet.aktywny ? 'A = zdjęcie do pakietu (pomarańczowy błysk)' : 'Pakiet = folder na Drive do przesłania AI';
+  if (pal.page === 'szkic2d') return 'Rysik (kulka) przy kartce + spust = rysuj · B – cofnij kreskę';
   if (pal.page === 'menu') return 'X – ukryj panel · Y – reset pozycji modelu';
   return 'X – ukryj panel · A – zrzut · B – cofnij · Y – reset';
 }
@@ -2506,9 +2672,16 @@ function paletteAction(id) {
     if (v === 'menu') { pal.menuView = 'glowne'; if (browser.tryb === 'obraz') { browser.tryb = 'cad'; browser.items = []; } }
     if (v === 'widok') { pal.widokView = 'glowne'; przygotujMiniatury(); }
   }
-  else if (k === 'tool') { S.tool = v; zamknijOkno(); say('Narzędzie: ' + TOOLS[v]); if (v === 'przekroj' && !section.on && cadRoot) setSectionOn(true); }
+  else if (k === 'tool') {
+    if (v !== 'szkic2d' && edycjaKartki) zakonczEdycjeKartki();
+    S.tool = v; zamknijOkno(); say('Narzędzie: ' + TOOLS[v]);
+    if (v === 'przekroj' && !section.on && cadRoot) setSectionOn(true);
+    if (v === 'szkic2d') { pal.page = 'szkic2d'; say(edycjaKartki ? 'Rysuj na kartce: nacisk spustu = grubość' : 'Spust: postaw kartkę (celuj w część = kartka na jej ścianie)'); }
+  }
+  else if (k === 'k2') akcjaKartki(v);
   else if (k === 'okno') oknoAction(v);
   else if (k === 'mk') akcjaManekina(v);
+  else if (k === 'pk') akcjaPakietu(v);
   else if (k === 'widok') { pal.widokView = v; pal.listScroll = 0; }
   else if (k === 'tlo') ustawTlo(v);
   else if (k === 'tlonet') ustawTlo('net:' + v);
@@ -2575,6 +2748,7 @@ function paletteAction(id) {
     else if (v === 'recent') { pal.menuView = 'ostatnie'; pal.listScroll = 0; refreshRecent(); }
     else if (v === 'zdjecie') { browser.tryb = 'obraz'; browser.cel = 'zdjecie'; pal.menuView = 'drive'; pal.listScroll = 0; browserList(); }
     else if (v === 'reload') reloadCurrent();
+    else if (v === 'szafa') { wczytajSzafe(!!pal.dodawanie); pal.page = 'narzedzia'; }
   }
   else if (k === 'up') { ui.upAxis.value = v; applyUpAxis(); say('Góra: ' + v); }
   else if (k === 'qual') { ui.quality.value = v; say('Siatka: ' + v + ' — działa po „Wczytaj ponownie”'); }
@@ -2918,12 +3092,13 @@ function updateHolds() {
 // ============================================================================
 // NARZĘDZIA NA SPUŚCIE
 // ============================================================================
-const usesRay = (tool) => tool === 'wskaz' || tool === 'miarka' || tool === 'kolor' || tool === 'komentarz';
+const usesRay = (tool) => tool === 'wskaz' || tool === 'miarka' || tool === 'kolor' || tool === 'komentarz' || (tool === 'szkic2d' && !edycjaKartki);
 
 function toolStart(c) {
   const u = c.userData;
   u.activeTool = S.tool;
   if (u.activeTool === 'belka') { zacznijBelke(c); return; }
+  if (u.activeTool === 'szkic2d') { if (!edycjaKartki && isMain(c)) postawKartke(c, u.rayHit); return; }
   if (u.activeTool === 'wskaz' && u.zdjHit) { otworzOkno(u.zdjHit.object, u.zdjHit.point); return; }   // zdjęcie: przypnij, tło, krycie, usuń
   if (!cadRoot) return;
   if (u.activeTool === 'rysuj') {
@@ -3061,8 +3236,10 @@ function eraseAt(c) {
 
 function updateCursor(c) {
   const u = c.userData;
-  u.tip.position.z = -(S.tool === 'rysuj' || S.tool === 'gumka' || S.tool === 'belka' ? CONFIG.DRAW_TIP_OFFSET : CONFIG.TIP_OFFSET);
-  u.cursor.visible = S.tool === 'rysuj' || S.tool === 'gumka' || (S.tool === 'belka' && !u.belka);
+  const k2 = S.tool === 'szkic2d' && !!edycjaKartki;
+  u.tip.position.z = -(S.tool === 'rysuj' || S.tool === 'gumka' || S.tool === 'belka' || k2 ? CONFIG.DRAW_TIP_OFFSET : CONFIG.TIP_OFFSET);
+  u.cursor.visible = S.tool === 'rysuj' || S.tool === 'gumka' || (S.tool === 'belka' && !u.belka) || (k2 && isMain(c));
+  if (k2) { u.cursor.material.color.set(kartkaStan.kolor === '#ffffff' ? 0xdddddd : kartkaStan.kolor); u.cursor.material.opacity = 0.9; u.cursor.scale.setScalar(0.004); }
   if (S.tool === 'belka') { u.cursor.material.color.set(CONFIG.COLORS[S.colorIdx]); u.cursor.material.opacity = 0.9; u.cursor.scale.setScalar(0.006); }
   if (S.tool === 'rysuj') {
     u.cursor.material.color.set(CONFIG.COLORS[S.colorIdx]); u.cursor.material.opacity = 0.9; u.cursor.scale.setScalar(S.brush);
@@ -3152,7 +3329,8 @@ function handleXRInput(dt) {
       }
     }
     // Rysuj / Gumka: krótka linia od kontrolera do kulki (widać, gdzie i jak grubo rysujesz)
-    if (!u.uiHover && (S.tool === 'rysuj' || S.tool === 'gumka' || S.tool === 'belka')) rayLen = CONFIG.DRAW_TIP_OFFSET;
+    if (!u.uiHover && (S.tool === 'rysuj' || S.tool === 'gumka' || S.tool === 'belka' || (S.tool === 'szkic2d' && edycjaKartki))) rayLen = CONFIG.DRAW_TIP_OFFSET;
+    if (S.tool === 'szkic2d' && edycjaKartki && main && !u.held) rysikNaKartce(c);
     if (S.tool === 'belka' && main && !u.belka && !u.uiHover && cadRoot) showLabelAt(belkaTekst(), tipWorld(c, new THREE.Vector3()));
     u.ray.scale.z = rayLen;
     ustawKropke(u.kropka, u.uiPunkt, u.uiPanel, THREE);           // kropka tam, gdzie celujesz w panel
@@ -3336,6 +3514,53 @@ async function enterXR(mode) {
 // ============================================================================
 function requestScreenshot() { shotPending = true; }
 
+// Render sceny z kamery `cam` do JPG (pomocnicze elementy schowane). opcje: tlo (kolor zamiast tła), ukryjSiatke, nakladka(ctx, W, H)
+async function renderujObraz(cam, W, H, opcje = {}) {
+  const hidden = [];
+  const hide = (o) => { if (o && o.visible) { o.visible = false; hidden.push(o); } };
+  hide(toast.sprite); hide(label.sprite);
+  if (blysk) hide(blysk.mesh);
+  if (pakietHud) hide(pakietHud.sprite);
+  if (CONFIG.SHOT_HIDE_CONTROLLERS) {
+    hide(pal.mesh); hide(okno.mesh);
+    controllers.forEach((c) => { hide(c.userData.ray); hide(c.userData.cursor); hide(c.userData.grabSphere); hide(c.userData.kropka); });
+    grips.forEach(hide);
+  }
+  manekiny.forEach((m) => hide(m.znacznik));
+  if (opcje.ukryjSiatke) hide(grid);
+  const bg = scene.background;
+  if (opcje.tlo !== undefined) scene.background = new THREE.Color(opcje.tlo);
+  else if (!bg) scene.background = new THREE.Color(CONFIG.BG_VR);   // AR: obrazu z kamer gogli nie da się zapisać
+  const rt = new THREE.WebGLRenderTarget(W, H, { samples: CONFIG.SHOT_SAMPLES });
+  rt.texture.colorSpace = THREE.SRGBColorSpace;      // sRGB = te same kolory co na ekranie
+  const prevTarget = renderer.getRenderTarget();
+  const xrEnabled = renderer.xr.enabled;
+  renderer.xr.enabled = false;
+  renderer.setRenderTarget(rt);
+  renderer.render(scene, cam);
+  const px = new Uint8Array(W * H * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+  renderer.setRenderTarget(prevTarget);
+  renderer.xr.enabled = xrEnabled;
+  scene.background = bg;
+  hidden.forEach((o) => { o.visible = true; });
+  rt.dispose();
+  const cv = document.createElement('canvas');      // piksele → JPG (wiersze od dołu, więc odwracamy)
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(W, H);
+  const row = W * 4;
+  for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+  ctx.putImageData(img, 0, 0);
+  if (opcje.nakladka) opcje.nakladka(ctx, W, H);
+  return new Promise((res) => cv.toBlob(res, 'image/jpeg', CONFIG.SHOT_JPEG_QUALITY));
+}
+
+function stempelCzasu(d = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
+}
+
 async function captureScreenshot() {
   try {
     const W = CONFIG.SHOT_WIDTH, H = CONFIG.SHOT_HEIGHT;
@@ -3344,49 +3569,13 @@ async function captureScreenshot() {
     if (xr) renderer.xr.getCamera().matrixWorld.decompose(cam.position, cam.quaternion, _sv);
     else { cam.position.copy(camera.position); cam.quaternion.copy(camera.quaternion); }
     cam.updateMatrixWorld();
-
-    // Ukryj pomocnicze elementy na czas zrzutu
-    const hidden = [];
-    const hide = (o) => { if (o && o.visible) { o.visible = false; hidden.push(o); } };
-    hide(toast.sprite);
-    if (blysk) hide(blysk.mesh);
-    if (CONFIG.SHOT_HIDE_CONTROLLERS) {
-      hide(pal.mesh); hide(okno.mesh);
-      controllers.forEach((c) => { hide(c.userData.ray); hide(c.userData.cursor); hide(c.userData.grabSphere); });
-      grips.forEach(hide);
-    }
-    const bg = scene.background;
-    if (!bg) scene.background = new THREE.Color(CONFIG.BG_VR);   // AR: obrazu z kamer gogli nie da się zapisać
-
-    // Render do bufora poza ekranem (sRGB = te same kolory co na ekranie)
-    const rt = new THREE.WebGLRenderTarget(W, H, { samples: CONFIG.SHOT_SAMPLES });
-    rt.texture.colorSpace = THREE.SRGBColorSpace;
-    const prevTarget = renderer.getRenderTarget();
-    const xrEnabled = renderer.xr.enabled;
-    renderer.xr.enabled = false;
-    renderer.setRenderTarget(rt);
-    renderer.render(scene, cam);
-    const px = new Uint8Array(W * H * 4);
-    renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
-    renderer.setRenderTarget(prevTarget);
-    renderer.xr.enabled = xrEnabled;
-    scene.background = bg;
-    hidden.forEach((o) => { o.visible = true; });
-    rt.dispose();
-    zrobBlysk();                                 // zdjęcie zrobione: błysk, migawka, wibracja
-
-    // Piksele → JPG (wiersze od dołu, więc odwracamy)
-    const cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    const ctx = cv.getContext('2d');
-    const img = ctx.createImageData(W, H);
-    const row = W * 4;
-    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
-    ctx.putImageData(img, 0, 0);
-    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', CONFIG.SHOT_JPEG_QUALITY));
-    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
-    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}`;
-    const name = `zrzut_${modelName.replace(/[^\w\-]+/g, '_')}_${stamp}.jpg`;
+    const doPakietu = !!pakiet.aktywny;
+    const blobP = renderujObraz(cam, W, H);
+    zrobBlysk(doPakietu ? CONFIG.PAKIET_KOLOR : 0xffffff);     // zdjęcie zrobione: błysk, migawka, wibracja
+    const blob = await blobP;
+    if (doPakietu) { dodajZdjeciePakietu(cam, blob); return; }   // tryb pakietu: zdjęcie TYLKO do pakietu dla AI
+    const d = new Date();
+    const name = `zrzut_${modelName.replace(/[^\w\-]+/g, '_')}_${stempelCzasu(d)}.jpg`;
     const rec = { name, time: d.getTime(), model: modelName, blob, cloud: '' };
     const count = await shotStore.addShot(rec);
     say(`Zrzut zapisany (${count})` + (settings.autoUpload && drive.connected ? ' — wysyłam do chmury…' : ''));
@@ -3557,6 +3746,18 @@ const drive = {
     return c.id;
   },
   async ensurePath(parent, names) { let id = parent; for (const n of names) id = await this.ensureFolder(n, id); return id; },
+  // duże pliki (np. STEP modelu): wysyłka wznawialna — Drive w jednym zapytaniu przyjmuje tylko małe pliki
+  async uploadDowolny(blob, name, parent, mime) {
+    if (blob.size <= CONFIG.DRIVE_PROSTY_MAX_B) return this.upload(blob, name, parent, mime);
+    const r = await this.req(DRIVE_UPLOAD.replace('uploadType=multipart', 'uploadType=resumable'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime },
+      body: JSON.stringify({ name, parents: [parent], mimeType: mime }) });
+    const gdzie = r.headers.get('Location');
+    if (!gdzie) throw new Error('Drive nie zwrócił adresu wysyłki');
+    const w = await fetch(gdzie, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob });
+    if (!w.ok) throw new Error('HTTP ' + w.status + ' przy wysyłce ' + name);
+    return w.json();
+  },
   async upload(blob, name, parent, mime) {
     const boundary = 'cadvr' + Math.random().toString(36).slice(2);
     const meta = JSON.stringify({ name, parents: [parent], mimeType: mime });
@@ -3882,6 +4083,18 @@ function setupUI() {
   ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
+  ui.btnSzafa.addEventListener('click', (e) => wczytajSzafe(e.shiftKey));
+  // Pakiet dla AI
+  ui.pkStart.addEventListener('click', () => akcjaPakietu('start'));
+  ui.pkZdjecie.addEventListener('click', () => akcjaPakietu('zdjecie'));
+  ui.pkWidoki.addEventListener('click', () => akcjaPakietu('widoki'));
+  ui.pkOpis.addEventListener('input', () => { if (pakiet.aktywny) pakiet.aktywny.komentarz = ui.pkOpis.value; });
+  ui.pkModel.addEventListener('change', () => { pakiet.opcje.model = ui.pkModel.checked; });
+  ui.pkZapisz.addEventListener('click', () => akcjaPakietu('zapisz'));
+  ui.pkZip.addEventListener('click', () => akcjaPakietu('zip'));
+  ui.pkUsunOst.addEventListener('click', () => akcjaPakietu('usunOst'));
+  ui.pkAnuluj.addEventListener('click', () => { if (confirm('Anulować pakiet? Zdjęcia z pakietu przepadną.')) { pakiet.anulujT = performance.now() + 3000; akcjaPakietu('anuluj'); } });
+  odswiezPakietPC();
   ui.partManip.addEventListener('click', () => { if (selectedObj) { przelaczManipulacje(selectedMeshes.length ? selectedMeshes : meshesOf(selectedObj)); showPicked(selectedObj); } });
   // Manekin
   ui.mkNogi.innerHTML = Object.entries(POZY_NOG).map(([k, p]) => `<option value="${k}">Nogi: ${p.nazwa}</option>`).join('');
@@ -3997,7 +4210,11 @@ function setupUI() {
     const nh = rayNotes();
     const hit = pickRay();
     const zh = trafZdjecie(raycaster);
-    if (zh && (!hit || zh.distance < hit.distance) && (!nh || zh.distance < nh.distance)) { pokazZdjeciePC(zh.object.userData.zdjecie); return; }
+    if (zh && (!hit || zh.distance < hit.distance) && (!nh || zh.distance < nh.distance)) {
+      if (zh.object.userData.zdjecie) pokazZdjeciePC(zh.object.userData.zdjecie);
+      else { const k = zh.object.userData.kartka; say(`${k.nazwa}: ${k.ileKresek()} kresek, ${k.warstwy.length} warstw (edycja w goglach)`); }
+      return;
+    }
     if (zdjeciePC) pokazZdjeciePC(null);
     if (nh && (!hit || nh.distance < hit.distance)) { openNoteEditor(nh.note, false); return; }
     if (pcMode === 'komentarz') {
@@ -4065,6 +4282,7 @@ function layoutOkno() {
   };
   const o = okno.obj;
   if (o.userData.zdjecie) return layoutOknaZdjecia(B, row, W, P);
+  if (o.userData.kartka) return layoutOknaKartki(B, row, W, P);
   const p = o.userData.part, ile = selectedMeshes.length;
   const g = p && grupaCzesci(p);
   const czesci = selectedMeshes.filter((m) => m.userData.part);
@@ -4101,8 +4319,8 @@ function oknoButtonAt(uv) {
 function odswiezOkno() {
   if (!okno.mesh.visible) return;
   const o = okno.obj;
-  const zd = o && o.userData.zdjecie;
-  if (!o || !isVisibleDeep(o) || (!zd && (!cadRoot || !selectedObj)) || (zd && !zdjecia.includes(zd))) { zamknijOkno(); return; }
+  const zd = o && o.userData.zdjecie, ka = o && o.userData.kartka;
+  if (!o || !isVisibleDeep(o) || (!zd && !ka && (!cadRoot || !selectedObj)) || (zd && !zdjecia.includes(zd)) || (ka && !kartki.includes(ka))) { zamknijOkno(); return; }
   okno.hover = controllers.map((c) => c.userData.uiHover).find((h) => h && h.startsWith('okno:')) || null;
   const B = layoutOkno();
   const sig = okno.hover + '|' + JSON.stringify(B.map((b) => [b.id, b.text, b.active, b.disabled]));
@@ -4119,6 +4337,7 @@ function oknoAction(v) {
   const o = okno.obj;
   if (v === 'tlo') return;                       // klik w tło okienka
   if (v.startsWith('zd:')) { if (o && o.userData.zdjecie) akcjaZdjecia(o.userData.zdjecie, v.slice(3)); return; }
+  if (v.startsWith('k2:')) { if (o && o.userData.kartka) akcjaKartki(v.slice(3), o.userData.kartka); return; }
   if (v === 'zamknij' || !o) { zamknijOkno(); return; }
   const ms = selectedMeshes.length ? selectedMeshes : meshesOf(o);
   if (v === 'hide') { const n = hideObjects(ms.length > 1 ? ms : [o]); zamknijOkno(); say(`Ukryto: ${n > 1 ? n + ' części' : o.name} (B – cofnij)`); }
@@ -4284,11 +4503,12 @@ async function zdjecieZDrive(it) {
   } catch (e) { say('Błąd pobierania zdjęcia: ' + e.message); }
 }
 
-function trafZdjecie(rc) {
-  const lista = zdjecia.filter((z) => isVisibleDeep(z.root)).map((z) => z.root);
+function trafZdjecie(rc) {                       // zdjęcia i kartki (Szkic 2D)
+  const lista = [...zdjecia.filter((z) => isVisibleDeep(z.root)).map((z) => z.root), ...kartki.filter((k) => isVisibleDeep(k.root)).map((k) => k.tlo)];
   if (!lista.length) return null;
   rc.firstHitOnly = false;
   const h = rc.intersectObjects(lista, false)[0];
+  if (h && h.object.userData.kartka) h.object = h.object.userData.kartka.root;
   return h || null;
 }
 
@@ -4355,7 +4575,9 @@ function pokazZdjeciePC(z) {
 //   chwytasz tylko części oznaczone „Do manipulacji” (grip albo pięść / szczypanie dłonią).
 // ============================================================================
 let manekiny = [], manekinRoot = null, wybranyManekin = null, wciel = null;
-const mkStan = { centyl: CONFIG.MANEKIN_CENTYL, poWyjsciu: 'zostaw' };
+const mkStan = { centyl: CONFIG.MANEKIN_CENTYL, poWyjsciu: 'zostaw', kolizje: CONFIG.KOLIZJE };
+const kolizjeStat = { kontakty: 0, wibracje: 0, dzwieki: 0 };   // liczniki (diagnostyka i test)
+const ZOSTAW = { zostaw: true };
 const Q_DLON = {        // staw nadgarstka z WebXR (−Z do palców, +Y grzbiet dłoni) → układ dłoni manekina
   P: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))),
   L: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0))),
@@ -4457,6 +4679,7 @@ function akcjaManekina(v) {
   else if (k === 'wciel') wcielSie(m);
   else if (k === 'wyjdz') wyjdzZManekina();
   else if (k === 'kalibruj') kalibrujWcielenie();
+  else if (k === 'kolizje') { mkStan.kolizje = !mkStan.kolizje; if (!mkStan.kolizje) schowajKolizje(); say(mkStan.kolizje ? 'Kolizje włączone: części nie do ruszania stawiają opór' : 'Kolizje wyłączone'); }
   else if (k === 'po') { mkStan.poWyjsciu = a; say({ zostaw: 'Po wyjściu manekin zostaje w ostatniej pozycji', wroc: 'Po wyjściu manekin wraca na miejsce', nowy: 'Po wyjściu zostaje nowy manekin w ostatniej pozycji' }[a]); }
   odswiezManekinyPC();
 }
@@ -4488,6 +4711,239 @@ function odswiezManekinyPC() {
   if (m) { ui.mkNogi.value = m.nogi; if (POZY_RAK[m.rece]) ui.mkRece.value = m.rece; }
 }
 
+
+// ---------------------------------------------------------------------------
+// KOLIZJE MANEKINA: części, których nie wolno ruszać, stawiają opór dłoniom; dotyk ciała od pasa w górę =
+// czerwony znacznik + czerwone podświetlenie części, wibracja kontrolera, stuknięcie
+// ---------------------------------------------------------------------------
+let kolizjeZnaczniki = null;
+
+// najgłębsze wejście kuli (p, r w metrach świata) w widoczną część nie do manipulacji
+function najglebszaKolizja(p, r) {
+  if (!cadRoot) return null;
+  let best = null;
+  const lc = new THREE.Vector3(), inv = new THREE.Matrix4();
+  for (const m of visibleParts()) {
+    if (czyDoManipulacji(m)) continue;
+    const bvh = m.geometry.boundsTree, bb = m.geometry.boundingBox;
+    if (!bvh || !bb) continue;
+    inv.copy(m.matrixWorld).invert();
+    lc.copy(p).applyMatrix4(inv);
+    const s = m.matrixWorld.getMaxScaleOnAxis(), lr = r / s;
+    if (bb.distanceToPoint(lc) > lr) continue;
+    const wewn = bb.containsPoint(lc) && isInside(m, lc);
+    if (!bvh.closestPointToPoint(lc, _hitInfo, 0, wewn ? Infinity : lr)) continue;
+    const pk = _hitInfo.point.clone().applyMatrix4(m.matrixWorld);
+    const d = pk.distanceTo(p), glebokosc = wewn ? r + d : r - d;
+    if (glebokosc <= 0) continue;
+    const n = wewn ? pk.clone().sub(p) : p.clone().sub(pk);
+    if (n.lengthSq() < 1e-12) n.set(0, 1, 0);
+    n.normalize();
+    if (!best || glebokosc > best.glebokosc) best = { mesh: m, punkt: pk, n, glebokosc };
+  }
+  return best;
+}
+
+// przesunięcie dłoni na zewnątrz części (opór); dopisuje kontakty
+function oporDloni(p, S, kontakty) {
+  const pchnij = new THREE.Vector3();
+  let pierwszy = null;
+  for (let i = 0; i < 3; i++) {
+    const k = najglebszaKolizja(p.clone().add(pchnij), CONFIG.KOLIZJA_DLON_R);
+    if (!k) break;
+    pierwszy = pierwszy || k;
+    pchnij.addScaledVector(k.n, k.glebokosc + 0.0005);
+  }
+  if (pierwszy) kontakty.push({ ...pierwszy, glebokosc: pchnij.length(), strona: S, dlon: true });
+  return pchnij;
+}
+
+function stukKolizji(sila) {
+  kolizjeStat.dzwieki++;
+  const a = dzwiek.ctx;
+  if (!CONFIG.KOLIZJA_DZWIEK || !a || a.state !== 'running') return;
+  try {
+    const t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(65, t + 0.14);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12 + 0.4 * sila, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.2);
+  } catch { /* bez dźwięku */ }
+}
+
+function schowajKolizje() { if (kolizjeZnaczniki) kolizjeZnaczniki.forEach((z) => { z.visible = false; }); }
+
+function sygnalizujKolizje(kontakty, teraz) {
+  if (!kolizjeZnaczniki) {
+    kolizjeZnaczniki = Array.from({ length: 8 }, () => {
+      const z = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12),
+        new THREE.MeshBasicMaterial({ color: CONFIG.KOLIZJA_KOLOR, transparent: true, opacity: 0.75, depthTest: false, toneMapped: false }));
+      z.renderOrder = 30; z.visible = false; scene.add(z);
+      return z;
+    });
+  }
+  kolizjeZnaczniki.forEach((z, i) => {
+    const k = kontakty[i];
+    z.visible = !!k;
+    if (!k) return;
+    z.position.copy(k.punkt);
+    z.scale.setScalar(0.012 + Math.min(0.03, k.glebokosc * 0.6) + 0.004 * Math.sin(teraz * 18));
+  });
+  if (!kontakty.length) { wciel.kolizjaBylo = false; return; }
+  kolizjeStat.kontakty++;
+  kontakty.forEach((k) => frameHL.kolizja.add(k.mesh));
+  const sila = Math.min(1, Math.max(...kontakty.map((k) => k.glebokosc)) / 0.04);
+  // wibracja: kontroler po stronie kolizji (tułów / głowa = oba)
+  for (const c of controllers) {
+    const u = c.userData;
+    if (!u.inputSource || u.inputSource.hand) continue;
+    const S = u.handed === 'left' ? 'L' : 'P';
+    const moje = kontakty.filter((k) => !k.strona || k.strona === S);
+    if (!moje.length || teraz - wciel.ostPuls[S] < CONFIG.KOLIZJA_WIBRACJA_CO_S) continue;
+    wciel.ostPuls[S] = teraz;
+    kolizjeStat.wibracje++;
+    pulse(c, Math.min(1, 0.3 + Math.max(...moje.map((k) => k.glebokosc)) * 18), 60);
+  }
+  if (!wciel.kolizjaBylo || teraz - wciel.ostDzwiek > CONFIG.KOLIZJA_DZWIEK_CO_S) {
+    stukKolizji(wciel.kolizjaBylo ? sila * 0.5 : sila);
+    wciel.ostDzwiek = teraz;
+  }
+  wciel.kolizjaBylo = true;
+}
+
+// ============================================================================
+// SZKIC 2D NA KARTCE: kartka w przestrzeni (do mnie / poziomo / jak kontroler / na ścianie części),
+// rysowanie rysikiem z naciskiem spustu, warstwy i rysiki; „Gotowe” = jeden element (chwytasz, ukrywasz, edytujesz)
+// ============================================================================
+let kartki = [], edycjaKartki = null;
+const kartkaStan = { rozmiar: 'A2', orient: 'doMnie', rysik: 'olowek', kolor: KARTKA.KOLORY[0] };
+
+function postawKartke(c, traf) {
+  if (!cadRoot) {                                 // bez modelu: pusty model w skali 1:1
+    zapewnijCadRoot();
+    pivot.position.set(0, 0, 0); pivot.quaternion.identity(); pivot.scale.setScalar(1);
+    offsetGroup.position.set(0, 0, 0);
+    pivot.updateMatrixWorld(true);
+    traf = null;
+  }
+  const k = new Kartka({ rozmiar: kartkaStan.rozmiar, nazwa: `Szkic 2D ${kartki.length + 1}` });
+  const oko = viewCamera().getWorldPosition(new THREE.Vector3());
+  let srodek, n;
+  if (traf && traf.face) {                        // na ścianie części
+    n = traf.face.normal.clone().transformDirection(traf.object.matrixWorld);
+    if (n.dot(oko.clone().sub(traf.point)) < 0) n.negate();
+    srodek = traf.point.clone().addScaledVector(n, 0.002);
+  } else {
+    srodek = tipWorld(c, new THREE.Vector3());
+    if (kartkaStan.orient === 'poziomo') n = new THREE.Vector3(0, 1, 0);
+    else if (kartkaStan.orient === 'kontroler') n = new THREE.Vector3(0, 0, 1).transformDirection(c.matrixWorld);
+    else { n = oko.clone().sub(srodek); n.y = 0; if (n.lengthSq() < 1e-6) n.set(0, 0, 1); }
+    n.normalize();
+  }
+  // „góra” kartki: pion świata; kartka pozioma — od Ciebie
+  let gora = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(n.dot(gora)) > 0.9) { gora = srodek.clone().sub(oko); gora.y = 0; if (gora.lengthSq() < 1e-6) gora.set(0, 0, -1); }
+  gora.addScaledVector(n, -gora.dot(n)).normalize();
+  const os = new THREE.Vector3().crossVectors(gora, n).normalize();
+  const M = new THREE.Matrix4().makeBasis(os, gora, n).setPosition(srodek);
+  annoRoot.updateMatrixWorld(true);
+  M.premultiply(annoRoot.matrixWorld.clone().invert()).decompose(k.root.position, k.root.quaternion, k.root.scale);
+  k.rodzic = annoRoot;
+  annoRoot.add(k.root);
+  kartki.push(k);
+  edycjaKartki = k;
+  pushUndo({ type: 'add', obj: k, list: kartki });
+  pal.page = 'szkic2d';
+  c.userData.uiConsumed = true;                   // ten sam spust nie rysuje kropki — rysowanie od następnego naciśnięcia
+  say(`${k.nazwa} (${k.rozmiar})${traf && traf.face ? ' na ścianie części' : ''}: kulka rysika przy kartce + spust = rysuj`);
+  pulse(c, 0.4, 30);
+}
+
+function zakonczKreskeKartki() {
+  const k = edycjaKartki;
+  if (!k || !k.kreska) return;
+  const a = k.zakonczKreske();
+  if (a) pushUndo({ type: 'kartka', k, a });
+}
+
+function zakonczEdycjeKartki() {
+  const k = edycjaKartki;
+  if (!k) return;
+  zakonczKreskeKartki();
+  k.pokazKursor(null);
+  edycjaKartki = null;
+}
+
+// rysik ręki głównej: nacisk spustu = grubość i krycie
+function rysikNaKartce(c) {
+  const u = c.userData, k = edycjaKartki;
+  const gp = u.inputSource && u.inputSource.gamepad;
+  const val = gp && gp.buttons[CONFIG.BTN.TRIGGER] ? gp.buttons[CONFIG.BTN.TRIGGER].value : (u.selecting ? 1 : 0);
+  const pk = k.punktNaKartce(tipWorld(c, new THREE.Vector3()));
+  const blisko = pk.wSrodku && pk.odl <= CONFIG.KARTKA_ZASIEG_M;
+  const prog = CONFIG.KARTKA_PROG_NACISKU, nacisk = clamp((val - prog) / (1 - prog), 0, 1);
+  const rys = kartkaStan.rysik;
+  const r = rys === 'gumka' ? KARTKA.RYSIKI.gumka.promienMm / 1000 : Math.max(0.002, KARTKA.RYSIKI[rys].szerMm[1] / 1000);
+  k.pokazKursor(blisko ? pk.u : null, pk.v, r);
+  const rysuje = blisko && val > prog && !u.uiHover && !u.uiConsumed;
+  if (rys === 'gumka') {
+    if (rysuje) { const a = k.gumka(pk.u, pk.v, r); if (a) { pushUndo({ type: 'kartka', k, a }); pulse(c, 0.25, 15); } }
+    return;
+  }
+  if (rysuje) { if (!k.kreska) { k.zacznijKreske(pk.u, pk.v, nacisk, rys, kartkaStan.kolor); pulse(c, 0.15, 10); } else k.dodajPunkt(pk.u, pk.v, nacisk); }
+  else zakonczKreskeKartki();
+}
+
+function akcjaKartki(v, kOkno) {
+  const [a, b] = [v.split(':')[0], v.split(':').slice(1).join(':')];
+  const k = kOkno || edycjaKartki;
+  if (a === 'rozmiar') { kartkaStan.rozmiar = b; say(`Nowe kartki: ${b}`); }
+  else if (a === 'orient') { kartkaStan.orient = b; say({ doMnie: 'Kartka pionowo, przodem do Ciebie', poziomo: 'Kartka poziomo, jak na stole', kontroler: 'Kartka ustawiona jak kontroler' }[b]); }
+  else if (a === 'rysik') { kartkaStan.rysik = b; say('Rysik: ' + KARTKA.RYSIKI[b].nazwa); }
+  else if (a === 'kolor') kartkaStan.kolor = KARTKA.KOLORY[Number(b)];
+  else if (!k) return;
+  else if (a === 'warstwa') {
+    zakonczKreskeKartki();
+    const w = k.warstwy[Number(b)];
+    if (!w) return;
+    k.aktywna = Number(b);
+    if (!w.widoczna) k.ustawWidocznosc(k.aktywna, true);
+    kartkaStan.rysik = w.rysik; kartkaStan.kolor = w.kolor;
+    say(`Warstwa: ${w.nazwa} (${KARTKA.RYSIKI[w.rysik].nazwa})`);
+  }
+  else if (a === 'wid') { const i = Number(b), w = k.warstwy[i]; if (w) { pushUndo({ type: 'kartkaWid', k, i, prev: w.widoczna }); k.ustawWidocznosc(i, !w.widoczna); } }
+  else if (a === 'nowaWarstwa') {
+    const w = k.dodajWarstwe({ nazwa: `Warstwa ${k.warstwy.length + 1}`, rysik: 'cienkopis', kolor: kartkaStan.kolor });
+    if (w) { kartkaStan.rysik = w.rysik; say('Nowa warstwa: ' + w.nazwa); }
+  }
+  else if (a === 'tlo') k.ustawTlo(!k.tloWidoczne);
+  else if (a === 'kratka') k.ustawKratke(!k.kratka);
+  else if (a === 'nowa') { zakonczEdycjeKartki(); S.tool = 'szkic2d'; say('Spust: postaw nową kartkę'); }
+  else if (a === 'gotowe') { zakonczEdycjeKartki(); S.tool = 'wskaz'; pal.page = 'narzedzia'; say(`${k.nazwa}: gotowe — chwytasz gripem jako jeden element, Wskaż = opcje`); }
+  else if (a === 'edytuj') { zakonczEdycjeKartki(); edycjaKartki = k; S.tool = 'szkic2d'; pal.page = 'szkic2d'; S.paletteVisible = true; zamknijOkno(); say('Edycja: ' + k.nazwa); }
+  else if (a === 'usun') {
+    if (edycjaKartki === k) zakonczEdycjeKartki();
+    const i = kartki.indexOf(k);
+    if (i >= 0) kartki.splice(i, 1);
+    k.root.removeFromParent();
+    pushUndo({ type: 'remove', objs: [k], list: kartki });
+    zamknijOkno();
+    say(`Usunięto: ${k.nazwa} (B – cofnij)`);
+  }
+}
+
+function layoutOknaKartki(B, row, W, P) {
+  const k = okno.obj.userData.kartka;
+  B.push({ kind: 'info', id: 'noop', x: P, y: 16, w: W - 2 * P - 110, h: 60, color: '#ffb15c', text: `${k.nazwa} (${k.rozmiar})` });
+  B.push({ kind: 'button', id: 'okno:zamknij', text: '', icon: 'anuluj', x: W - P - 96, y: 14, w: 96, h: 70 });
+  B.push({ kind: 'info', id: 'noop', x: P, y: 80, w: W - 2 * P, h: 40, color: '#9aa0a6', text: `${k.ileKresek()} kresek · ${k.warstwy.length} warstw · kwadraty = pokaż / ukryj warstwę` });
+  row(132, 120, [{ id: 'k2:edytuj', text: 'Rysuj dalej', icon: 'kartka', flex: 1.3 }, { id: 'k2:tlo', text: 'Tło kartki', active: k.tloWidoczne },
+                 { id: 'k2:usun', text: 'Usuń', icon: 'usun' }]);
+  row(268, 96, k.warstwy.map((w, i) => ({ id: 'k2:wid:' + i, text: `${w.widoczna ? '■' : '□'} ${w.nazwa}`, active: w.widoczna })));
+  B.push({ kind: 'info', id: 'noop', x: P, y: 400, w: W - 2 * P, h: 140, color: '#9aa0a6', align: 'center', text: 'Grip na kartce = chwyć i przenieś · B = cofnij' });
+  okno.buttons = B;
+  return B;
+}
 // ---------------------------------------------------------------------------
 // WCIELENIE
 // ---------------------------------------------------------------------------
@@ -4516,7 +4972,8 @@ function wcielSie(m) {
   m.root.visible = true;
   const xrCam = renderer.xr.getCamera();
   xrCam.updateMatrixWorld(true);
-  wciel = { m, stan0: m.stan(), pivot0: { p: pivot.position.clone(), q: pivot.quaternion.clone(), s: pivot.scale.clone() }, placement: placementMode };
+  wciel = { m, stan0: m.stan(), pivot0: { p: pivot.position.clone(), q: pivot.quaternion.clone(), s: pivot.scale.clone() }, placement: placementMode,
+            zrodlo: { L: null, P: null }, zamroz: { L: false, P: false }, kolizjaBylo: false, ostDzwiek: -1e9, ostPuls: { L: -1e9, P: -1e9 } };
   ustawSwiatDoOczu(m, xrCam.getWorldPosition(new THREE.Vector3()), xrCam.getWorldQuaternion(new THREE.Quaternion()));
   m.zacznijWcielenie();
   wybranyManekin = m;
@@ -4550,6 +5007,8 @@ function wyjdzZManekina() {
     u.ray.visible = !!u.inputSource && u.inputSource.targetRayMode === 'tracked-pointer';
   }
   m.zakonczWcielenie();
+  schowajKolizje();
+  controllers.forEach((c) => c.userData.dlonMesh.root.position.set(0, 0, 0));
   if (mkStan.poWyjsciu === 'wroc') m.ustawStan(stan0);
   else if (mkStan.poWyjsciu === 'nowy') {
     const k = m.kopia(`Manekin ${manekiny.length + 1} (${m.centyl || 50} centyl)`);
@@ -4622,7 +5081,9 @@ function obrotSkokowy(u, x, cam) {
 function wcielenieXR(dt) {
   updatePalette();
   const m = wciel.m, xrCam = renderer.xr.getCamera();
-  const rece = { L: null, P: null }, palce = {};
+  const rece = { L: ZOSTAW, P: ZOSTAW }, palce = {};   // brak danych z ręki = ręka manekina zostaje, gdzie była
+  const kontakty = [];
+  const teraz = performance.now() / 1000;
   for (let i = 0; i < controllers.length; i++) {
     const c = controllers[i], u = c.userData, src = u.inputSource;
     if (!src) continue;
@@ -4646,8 +5107,8 @@ function wcielenieXR(dt) {
     u.ray.material.color.setHex(WYGLAD.PROMIEN_NAD_PANELEM);
     ustawKropke(u.kropka, u.uiPunkt, u.uiPanel, THREE);
     u.cursor.visible = false; u.grabSphere.visible = false;
-    const trig = u.selecting;
-    if (trig && !u.trigPrev) {
+    const trig = u.selecting, trigStart = trig && !u.trigPrev;
+    if (trigStart) {
       if (u.gestureDone) { u.gestureDone = false; u.uiConsumed = true; }
       else if (u.uiHover) { paletteAction(u.uiHover); u.uiConsumed = true; pulse(c, 0.3, 20); }
     }
@@ -4655,14 +5116,26 @@ function wcielenieXR(dt) {
     u.trigPrev = trig;
     if (!wciel) return;                           // przycisk panelu mógł zakończyć wcielenie
     // ręka manekina + chwyt części do manipulacji
-    const st = stanRekiWciel(c, i);
-    if (!st) {
+    const st = stanRekiWciel(c, i), S = u.handed === 'left' ? 'L' : 'P';
+    // odłożona dłoń (wziąłeś kontroler albo dłoń zniknęła z kamer): ręka manekina zostaje w ostatniej pozycji
+    if (st && st.sledzona) { wciel.zamroz[S] = false; wciel.zrodlo[S] = 'dlon'; }
+    else if (wciel.zrodlo[S] === 'dlon') {
+      wciel.zamroz[S] = true; wciel.zrodlo[S] = st ? 'kontroler' : null;
+      if (st) say('Ręka manekina została w ostatniej pozycji · Y – wyjdź (ręce zostaną) · spust – ręka wraca do kontrolera');
+    }
+    if (st && !st.sledzona && wciel.zamroz[S] && trigStart && !u.uiConsumed) { wciel.zamroz[S] = false; wciel.zrodlo[S] = 'kontroler'; pulse(c, 0.3, 30); }
+    if (!st || wciel.zamroz[S]) {
       if (u.wcHeld) { pushUndo({ type: 'move', items: u.wcHeld.undo }); u.wcHeld = null; }
       u.wcPrev = false;
+      if (wciel.zamroz[S]) m.pokazDlon(S, true);
       continue;
     }
+    if (!st.sledzona) wciel.zrodlo[S] = 'kontroler';
     m.pokazDlon(st.S, !st.sledzona);
-    rece[st.S] = { p: st.p, q: st.q };
+    // opór: dłoń manekina zatrzymuje się na części, której nie wolno ruszać
+    const pchnij = mkStan.kolizje ? oporDloni(st.punkt, st.S, kontakty) : new THREE.Vector3();
+    rece[st.S] = { p: st.p.clone().add(pchnij), q: st.q };
+    u.dlonMesh.root.position.copy(st.sledzona ? pchnij : new THREE.Vector3());
     palce[st.S] = st.palce;
     if (st.chwyta && !u.wcPrev && !u.wcHeld) {
       const ms = czesciDoRekiPrzy(st.punkt);
@@ -4682,8 +5155,16 @@ function wcielenieXR(dt) {
   const inv = manekinRoot.matrixWorld.clone().invert();
   const qInv = manekinRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
   const lok = (r) => (r ? { p: r.p.clone().applyMatrix4(inv), q: qInv.clone().multiply(r.q) } : null);
+  const lokR = (r) => (r && r.zostaw ? r : lok(r));
   m.wcielenieKrok({ oko: lok({ p: xrCam.getWorldPosition(new THREE.Vector3()), q: xrCam.getWorldQuaternion(new THREE.Quaternion()) }),
-                    rece: { L: lok(rece.L), P: lok(rece.P) }, palce }, dt);
+                    rece: { L: lokR(rece.L), P: lokR(rece.P) }, palce }, dt);
+  if (mkStan.kolizje) {                            // reszta ciała od pasa w górę: tylko sygnał (bez oporu)
+    for (const pt of m.punktyKolizji()) {
+      const k = najglebszaKolizja(pt.p, pt.r);
+      if (k) kontakty.push({ ...k, strona: pt.strona });
+    }
+  }
+  sygnalizujKolizje(kontakty, teraz);
   refreshPaletteTexture();
 }
 
@@ -4691,8 +5172,344 @@ function wcielenieXR(dt) {
 function aktualizujDlonie() {
   for (const c of controllers) {
     const u = c.userData;
+    if (!wciel) u.dlonMesh.root.position.set(0, 0, 0);
     if (!(u.inputSource && u.inputSource.hand && u.dlonMesh.aktualizuj(u.dlon))) u.dlonMesh.root.visible = false;
   }
+}
+
+// ============================================================================
+// PAKIET DLA AI: zdjęcia (z położeniem kamery), rzuty standardowe, opis i lista części → folder na Google Drive albo ZIP.
+// Nic nie jest wysyłane do AI automatycznie — Robert przesyła folder sam do wybranej AI.
+// ============================================================================
+const pakiet = { aktywny: null, ostatni: '', status: '', zapis: false, anulujT: 0, opcje: { model: true, tloBiale: true } };
+let pakietHud = null;
+
+const pakietCelTekst = () => (settings.project ? settings.project.path : 'Mój dysk/' + CONFIG.DRIVE_DEFAULT_FOLDER) + '/' + CONFIG.DRIVE_PAKIETY_PATH.join('/');
+const mm = (v) => v.toArray().map((x) => Math.round(x * 10) / 10);
+const doCadMm = (pSwiat) => { cadRoot.updateMatrixWorld(true); return cadRoot.worldToLocal(pSwiat.clone()).multiplyScalar(1000); };
+const kierDoCad = (dSwiat) => dSwiat.clone().transformDirection(new THREE.Matrix4().copy(cadRoot.matrixWorld).invert()).normalize();
+const r3 = (v) => v.toArray().map((x) => Math.round(x * 1000) / 1000);
+
+function zacznijPakiet() {
+  if (pakiet.aktywny) return;
+  pakiet.aktywny = { nazwa: `pakiet_${(modelName || 'model').replace(/[^\w\-]+/g, '_')}_${stempelCzasu()}`, start: new Date(),
+                     zdjecia: [], widoki: [], komentarz: '' };
+  pakiet.status = '';
+  pal.page = 'pakiet';
+  say('Pakiet dla AI: A = zdjęcie do pakietu (pomarańczowy błysk), potem „Rzuty standardowe” i opis');
+  odswiezPakietPC();
+}
+
+// osie modelu w świecie: góra, przód (do patrzącego), prawo — wg ustawienia „Góra” (SolidWorks Y: przód +Z; Z: przód −Y)
+function osieModelu() {
+  cadRoot.updateMatrixWorld(true);
+  const q = cadRoot.getWorldQuaternion(new THREE.Quaternion());
+  const gora = osGoryCad().applyQuaternion(q).normalize();
+  const przod = (ui.upAxis.value === 'Z' ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, 1)).applyQuaternion(q).normalize();
+  return { gora, przod, prawo: new THREE.Vector3().crossVectors(gora, przod).normalize() };
+}
+
+function czesciWKadrze(cam) {
+  cam.updateMatrixWorld();
+  const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  return visibleParts().filter((m) => {
+    if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+    return fr.intersectsSphere(m.geometry.boundingSphere.clone().applyMatrix4(m.matrixWorld));
+  }).map((m) => m.name);
+}
+
+// opis słowny położenia kamery względem modelu (do pliku dla AI)
+function opisPolozenia(camPos) {
+  if (!cadRoot || !parts.length) return '';
+  const box = new THREE.Box3(); visibleParts().forEach((m) => box.expandByObject(m));
+  const c = box.getCenter(new THREE.Vector3()), o = osieModelu(), d = camPos.clone().sub(c);
+  const s = cadRoot.matrixWorld.getMaxScaleOnAxis();
+  const f = d.dot(o.przod), r = d.dot(o.prawo), u = d.dot(o.gora), poz = Math.hypot(f, r);
+  const kier = [];
+  if (f > poz * 0.38) kier.push('z przodu'); else if (f < -poz * 0.38) kier.push('z tyłu');
+  if (r > poz * 0.38) kier.push('z prawej'); else if (r < -poz * 0.38) kier.push('z lewej');
+  const kat = Math.round(THREE.MathUtils.radToDeg(Math.atan2(u, poz)));
+  return `${kier.join('-') || 'nad modelem'}, ${kat >= 0 ? 'z góry' : 'z dołu'} ${Math.abs(kat)}°, odległość od środka modelu ${Math.round(d.length() / s * 1000)} mm`;
+}
+
+function dodajZdjeciePakietu(cam, blob) {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  const n = pk.zdjecia.length + 1;
+  const kier = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), gora = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+  let wskazana = null, widoczne = [];
+  if (cadRoot && parts.length) {
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), cam);
+    const traf = pickRay();
+    wskazana = traf ? traf.object.name : null;
+    widoczne = czesciWKadrze(cam);
+  }
+  pk.zdjecia.push({ plik: `zdjecia/zdjecie_${String(n).padStart(2, '0')}.jpg`, blob, czas: new Date().toISOString(),
+    kamera: cadRoot ? { pozycja_mm: mm(doCadMm(cam.getWorldPosition(new THREE.Vector3()))), kierunek_patrzenia: r3(kierDoCad(kier)), gora_obrazu: r3(kierDoCad(gora)),
+                        kat_widzenia_pion_deg: Math.round(cam.fov * 10) / 10, proporcje_obrazu: Math.round(cam.aspect * 1000) / 1000, rzut: 'perspektywiczny' } : null,
+    opis_polozenia: opisPolozenia(cam.getWorldPosition(new THREE.Vector3())), wskazana_czesc: wskazana, czesci_w_kadrze: widoczne.slice(0, 300),
+    wcielony_manekin: wciel ? wciel.m.nazwa : null });
+  say(`Zdjęcie ${n} do pakietu AI` + (wskazana ? ` (na środku: ${wskazana})` : ''));
+  odswiezPakietPC();
+}
+
+// 7 rzutów prostokątnych na białym tle, z podziałką mm / piksel
+async function rzutyStandardowe() {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  if (!cadRoot || !visibleParts().length) { say('Brak widocznego modelu do rzutów'); return; }
+  pakiet.status = 'Robię rzuty…';
+  const W = CONFIG.PAKIET_WIDOK_W, H = CONFIG.PAKIET_WIDOK_H;
+  const box = new THREE.Box3(); visibleParts().forEach((m) => box.expandByObject(m));
+  const c = box.getCenter(new THREE.Vector3()), R = box.getBoundingSphere(new THREE.Sphere()).radius || 1;
+  const o = osieModelu(), s = cadRoot.matrixWorld.getMaxScaleOnAxis();
+  const izo = (a, b, cc) => a.clone().add(b).add(cc).normalize();
+  const lista = [
+    ['przod', 'przód', o.przod, o.gora], ['tyl', 'tył', o.przod.clone().negate(), o.gora],
+    ['lewy', 'z lewej', o.prawo.clone().negate(), o.gora], ['prawy', 'z prawej', o.prawo, o.gora],
+    ['gora', 'z góry', o.gora, o.przod.clone().negate()],
+    ['izometria_1', 'izometria: przód-prawo-góra', izo(o.przod, o.prawo, o.gora), o.gora],
+    ['izometria_2', 'izometria: tył-lewo-góra', izo(o.przod.clone().negate(), o.prawo.clone().negate(), o.gora), o.gora],
+  ];
+  pk.widoki = [];
+  for (const [id, nazwa, dir, goraObr] of lista) {
+    const hh = R * 1.06, hw = hh * W / H;
+    const cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, R * 0.01, R * 10);
+    cam.position.copy(c).addScaledVector(dir, R * 4);
+    cam.up.copy(goraObr);
+    cam.lookAt(c);
+    cam.updateMatrixWorld();
+    const mmNaPx = (2 * hh / H) / s * 1000;
+    const blob = await renderujObraz(cam, W, H, { tlo: pakiet.opcje.tloBiale ? CONFIG.PAKIET_TLO : undefined, ukryjSiatke: true,
+      nakladka: (ctx) => {
+        const t = `${modelName} — ${nazwa} — rzut prostokątny — 1 piksel = ${mmNaPx.toFixed(3)} mm`;
+        ctx.font = '600 26px system-ui, sans-serif';
+        const w = ctx.measureText(t).width + 24;
+        ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(12, H - 52, w, 40);
+        ctx.fillStyle = '#111'; ctx.fillText(t, 24, H - 22);
+        const pasek = 100 / mmNaPx;                   // podziałka 100 mm
+        if (pasek > 30 && pasek < W * 0.6) {
+          ctx.fillStyle = '#111'; ctx.fillRect(W - pasek - 30, H - 34, pasek, 8);
+          ctx.fillText('100 mm', W - pasek - 30, H - 44);
+        }
+      } });
+    pk.widoki.push({ plik: `rzuty/${id}.jpg`, nazwa, blob, rzut: 'prostokątny', kierunek_patrzenia: r3(kierDoCad(dir.clone().negate())),
+                     gora_obrazu: r3(kierDoCad(goraObr)), mm_na_piksel: Math.round(mmNaPx * 10000) / 10000, srodek_obrazu_mm: mm(doCadMm(c)),
+                     szerokosc_obrazu_mm: Math.round(mmNaPx * W), wysokosc_obrazu_mm: Math.round(mmNaPx * H) });
+  }
+  pakiet.status = '';
+  zrobBlysk(CONFIG.PAKIET_KOLOR);
+  say(`Rzuty standardowe w pakiecie: ${pk.widoki.length}`);
+  odswiezPakietPC();
+}
+
+// lista części z ramkami w układzie pliku CAD (mm)
+function czesciDoPakietu() {
+  if (!cadRoot) return [];
+  cadRoot.updateMatrixWorld(true);
+  const inv = cadRoot.matrixWorld.clone().invert(), M = new THREE.Matrix4();
+  return parts.map((p) => {
+    const m = p.mesh;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    const b = m.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(inv, m.matrixWorld));
+    const kol = [].concat(m.material)[0];
+    const g = grupaCzesci(p);
+    return { nazwa: p.name, sciezka: (p.path || []).join(' / '), widoczna: isVisibleDeep(m), do_manipulacji: !!p.manipulacja,
+             grupa: g ? g.nazwa : null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
+             ramka_mm: { min: mm(b.min.multiplyScalar(1000)), max: mm(b.max.multiplyScalar(1000)) },
+             przesunieta: !!(m.userData.origMatrix && !m.matrix.equals(m.userData.origMatrix)) };
+  });
+}
+
+function pakietJson(pk, zModelem) {
+  const box = new THREE.Box3(); if (cadRoot) visibleParts().forEach((m) => box.expandByObject(m));
+  const s = cadRoot ? cadRoot.matrixWorld.getMaxScaleOnAxis() : 1;
+  return {
+    format: 'cad-vr-viewer/pakiet-ai', wersja: 1, nazwa: pk.nazwa, utworzono: pk.start.toISOString(), zapisano: new Date().toISOString(),
+    program: 'CAD VR Viewer v0.5 (WebXR, Meta Quest)',
+    model: { nazwa: modelName, pliki: pliki.map((f) => f.nazwa), plik_modelu_w_pakiecie: zModelem ? pliki.map((f) => 'model/' + f.nazwa) : [],
+             jednostki: 'mm', uklad_wspolrzednych: `jak w pliku CAD; oś góry: ${ui.upAxis.value}; przód: ${ui.upAxis.value === 'Z' ? '-Y' : '+Z'}`,
+             gabaryt_widocznych_mm: box.isEmpty() ? null : box.getSize(new THREE.Vector3()).multiplyScalar(1000 / s).toArray().map(Math.round),
+             liczba_czesci: parts.length },
+    opis_od_uzytkownika: pk.komentarz || '',
+    zdjecia_uzytkownika: pk.zdjecia.map(({ blob, ...z }) => z),
+    rzuty_standardowe: pk.widoki.map(({ blob, ...w }) => w),
+    czesci: czesciDoPakietu(),
+    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name) })),
+    manekiny: manekiny.map((m) => ({ nazwa: m.nazwa, wzrost_mm: Math.round(m.H * 1000), nogi: m.nogi })),
+  };
+}
+
+function czytajMnieAI(pk, js) {
+  const z = js.zdjecia_uzytkownika.map((x, i) => `${i + 1}. \`${x.plik}\` — ${x.opis_polozenia || 'bez modelu'}${x.wskazana_czesc ? `; na środku kadru: „${x.wskazana_czesc}”` : ''}${x.wcielony_manekin ? `; widok oczami manekina „${x.wcielony_manekin}”` : ''}`).join('\n');
+  const w = js.rzuty_standardowe.map((x) => `- \`${x.plik}\` — ${x.nazwa} (1 piksel = ${x.mm_na_piksel} mm)`).join('\n');
+  return `# Pakiet dla AI: ${pk.nazwa}
+
+Pakiet przygotowany w programie CAD VR Viewer (przegląd modelu CAD w goglach VR). Model: **${js.model.nazwa}** (${js.model.liczba_czesci} części${js.model.gabaryt_widocznych_mm ? `, gabaryt ${js.model.gabaryt_widocznych_mm.join(' × ')} mm` : ''}).
+Jednostki: milimetry. Układ współrzędnych ${js.model.uklad_wspolrzednych}.
+
+## Opis od użytkownika
+${pk.komentarz || '(brak opisu)'}
+
+## Zawartość
+- \`pakiet.json\` — wszystkie dane liczbowe: położenie i kierunek kamery każdego zdjęcia, lista części z ramkami (min/max w mm), grupy, części przesunięte przez użytkownika.
+- Zdjęcia użytkownika (zrobione w goglach / na PC):
+${z || '(brak)'}
+- Rzuty standardowe (rzut prostokątny, białe tło, podziałka 100 mm):
+${w || '(brak)'}
+${js.model.plik_modelu_w_pakiecie.length ? `- Plik modelu: ${js.model.plik_modelu_w_pakiecie.map((f) => '`' + f + '`').join(', ')}\n` : ''}
+## Czego oczekujemy (o ile opis nie mówi inaczej)
+1. Krótka analiza: co widzisz, jak działa mechanizm, uwagi konstrukcyjne.
+2. **Scenariusz ruchu** jako JSON (do odtwarzania w CAD VR Viewer — nazwy części dokładnie jak w \`pakiet.json\`):
+\`\`\`json
+{ "animacja": { "nazwa": "…", "kroki": [
+  { "czesc": "nazwa części albo grupy", "start_s": 0, "koniec_s": 2,
+    "przesuniecie_mm": [0, 0, 50],
+    "obrot": { "os_punkt_mm": [0, 0, 0], "os_kierunek": [0, 0, 1], "kat_deg": 90 } } ] } }
+\`\`\`
+3. **Uproszczony model** do kolejnej iteracji (gabaryty, bez szczegółów) jako JSON brył (CAD VR Viewer zamieni go na STEP):
+\`\`\`json
+{ "bryly": [
+  { "nazwa": "Rama", "typ": "prostopadloscian", "wymiary_mm": { "dx": 400, "dy": 300, "dz": 20 }, "srodek_mm": [0, 0, 10], "obrot_deg": [0, 0, 0] },
+  { "nazwa": "Wałek", "typ": "walec", "wymiary_mm": { "r": 10, "h": 200 }, "srodek_mm": [0, 50, 100], "obrot_deg": [90, 0, 0] } ] }
+\`\`\`
+`;
+}
+
+// pliki pakietu: [{ sciezka, blob, mime }]
+function plikiPakietu(zModelem = pakiet.opcje.model) {
+  const pk = pakiet.aktywny;
+  const js = pakietJson(pk, zModelem && pliki.length > 0);
+  const lista = [...pk.zdjecia.map((z) => ({ sciezka: z.plik, blob: z.blob, mime: 'image/jpeg' })),
+                 ...pk.widoki.map((w) => ({ sciezka: w.plik, blob: w.blob, mime: 'image/jpeg' })),
+                 { sciezka: 'pakiet.json', blob: new Blob([JSON.stringify(js, null, 2)], { type: 'application/json' }), mime: 'application/json' },
+                 { sciezka: 'CZYTAJ_MNIE_AI.md', blob: new Blob([czytajMnieAI(pk, js)], { type: 'text/markdown' }), mime: 'text/markdown' }];
+  if (zModelem) for (const f of pliki) lista.push({ sciezka: 'model/' + f.nazwa, blob: f.blob, mime: 'application/octet-stream' });
+  return lista;
+}
+
+async function zapiszPakietNaDrive() {
+  const pk = pakiet.aktywny;
+  if (!pk || pakiet.zapis) return;
+  if (!drive.connected) { say('Google Drive niepołączony — połącz na PC (Chmura) albo pobierz ZIP'); return; }
+  pakiet.zapis = true;
+  try {
+    const lista = plikiPakietu();
+    const base = settings.project ? settings.project.id : await drive.ensureFolder(CONFIG.DRIVE_DEFAULT_FOLDER, 'root');
+    const folder = await drive.ensurePath(base, [...CONFIG.DRIVE_PAKIETY_PATH, pk.nazwa]);
+    const podfoldery = {};
+    for (let i = 0; i < lista.length; i++) {
+      const f = lista[i], czesci = f.sciezka.split('/'), nazwa = czesci.pop(), klucz = czesci.join('/');
+      pakiet.status = `Zapisuję ${i + 1} / ${lista.length}: ${f.sciezka}`;
+      say(pakiet.status);
+      if (klucz && !podfoldery[klucz]) podfoldery[klucz] = await drive.ensurePath(folder, czesci);
+      await drive.uploadDowolny(f.blob, nazwa, klucz ? podfoldery[klucz] : folder, f.mime);
+    }
+    pakiet.ostatni = pakietCelTekst() + '/' + pk.nazwa;
+    pakiet.status = 'Zapisano: ' + pakiet.ostatni;
+    pakiet.aktywny = null;
+    say(`Pakiet zapisany na Drive (${lista.length} plików): ${pakiet.ostatni}`);
+  } catch (e) {
+    pakiet.status = 'Błąd zapisu: ' + e.message + ' (pakiet został — spróbuj jeszcze raz)';
+    say(pakiet.status);
+  }
+  pakiet.zapis = false;
+  odswiezPakietPC();
+}
+
+// ZIP bez kompresji (JPG i tak są skompresowane) — zapis bez internetu
+const _crcTab = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = _crcTab[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function zrobZip(lista, folderGlowny) {
+  const enc = new TextEncoder(), czesci = [], katalog = [];
+  let off = 0;
+  const d = new Date(), czas = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xffff,
+        data = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xffff;
+  for (const f of lista) {
+    const dane = new Uint8Array(await f.blob.arrayBuffer()), nazwa = enc.encode((folderGlowny ? folderGlowny + '/' : '') + f.sciezka);
+    const crc = crc32(dane), h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, czas, true); h.setUint16(12, data, true); h.setUint32(14, crc, true);
+    h.setUint32(18, dane.length, true); h.setUint32(22, dane.length, true); h.setUint16(26, nazwa.length, true); h.setUint16(28, 0, true);
+    czesci.push(h.buffer, nazwa, dane);
+    const k = new DataView(new ArrayBuffer(46));
+    k.setUint32(0, 0x02014b50, true); k.setUint16(4, 20, true); k.setUint16(6, 20, true); k.setUint16(8, 0x0800, true); k.setUint16(10, 0, true);
+    k.setUint16(12, czas, true); k.setUint16(14, data, true); k.setUint32(16, crc, true); k.setUint32(20, dane.length, true); k.setUint32(24, dane.length, true);
+    k.setUint16(28, nazwa.length, true); k.setUint32(42, off, true);
+    katalog.push(k.buffer, nazwa);
+    off += 30 + nazwa.length + dane.length;
+  }
+  const rozm = katalog.reduce((s, x) => s + (x.byteLength || x.length), 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, lista.length, true); e.setUint16(10, lista.length, true);
+  e.setUint32(12, rozm, true); e.setUint32(16, off, true);
+  return new Blob([...czesci, ...katalog, e.buffer], { type: 'application/zip' });
+}
+
+async function pobierzPakietZip() {
+  const pk = pakiet.aktywny;
+  if (!pk) return;
+  const zip = await zrobZip(plikiPakietu(), pk.nazwa);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(zip); a.download = pk.nazwa + '.zip';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  pakiet.status = `Pobrano ${pk.nazwa}.zip (${(zip.size / 1048576).toFixed(1)} MB)`;
+  say(pakiet.status);
+}
+
+function akcjaPakietu(v) {
+  const pk = pakiet.aktywny;
+  if (v === 'start') zacznijPakiet();
+  else if (!pk) return;
+  else if (v === 'zdjecie') { przygotujDzwiek(); requestScreenshot(); }
+  else if (v === 'widoki') rzutyStandardowe();
+  else if (v === 'usunOst') { const z = pk.zdjecia.pop(); if (z) say('Usunięto z pakietu: ' + z.plik); }
+  else if (v === 'opis') {                         // edytor komentarza (klawiatura w goglach, klawiatura Quest, dyktowanie)
+    const opis = { num: 'pakietu AI', part: null, text: pk.komentarz, setText(t) { this.text = t; if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } };
+    openNoteEditor(opis, false);
+  }
+  else if (v === 'opisCzysc') { pk.komentarz = ''; say('Opis wyczyszczony'); }
+  else if (v === 'model') pakiet.opcje.model = !pakiet.opcje.model;
+  else if (v === 'tlo') pakiet.opcje.tloBiale = !pakiet.opcje.tloBiale;
+  else if (v === 'zapisz') zapiszPakietNaDrive();
+  else if (v === 'zip') pobierzPakietZip();
+  else if (v === 'anuluj') {
+    if (pakiet.anulujT > performance.now()) { pakiet.aktywny = null; pakiet.anulujT = 0; pakiet.status = ''; say('Pakiet anulowany'); }
+    else { pakiet.anulujT = performance.now() + 3000; say('Kliknij jeszcze raz, żeby anulować pakiet (zdjęcia przepadną)'); }
+  }
+  odswiezPakietPC();
+}
+
+// napis „PAKIET AI” w goglach (przed oczami u góry), na PC — plakietka
+function aktualizujPakietHud() {
+  const pk = pakiet.aktywny;
+  if (!pakietHud && pk) {
+    pakietHud = makeTextSprite(1024, 96);
+    pakietHud.sprite.position.set(0, 0.14, -0.6);
+    pakietHud.sprite.scale.set(0.28, 0.026, 1);
+    pakietHud.sprite.renderOrder = 999;
+    camera.add(pakietHud.sprite);
+  }
+  if (!pakietHud) return;
+  pakietHud.sprite.visible = !!pk && renderer.xr.isPresenting;
+  if (!pk) return;
+  const t = `● PAKIET AI · zdjęcia ${pk.zdjecia.length} · rzuty ${pk.widoki.length} · A = zdjęcie do pakietu`;
+  if (pakietHud.text !== t) drawText(pakietHud, t);
+}
+
+function odswiezPakietPC() {
+  if (!ui.pkBox) return;
+  const pk = pakiet.aktywny;
+  ui.pkBadge.style.display = pk ? 'block' : 'none';
+  ui.pkBadge.textContent = pk ? `● PAKIET AI — „Zrzut ekranu” idzie do pakietu (zdjęcia: ${pk.zdjecia.length}, rzuty: ${pk.widoki.length})` : '';
+  ui.pkStan.textContent = pk ? `(w toku: ${pk.zdjecia.length} zdj., ${pk.widoki.length} rzutów)` : '';
+  for (const el of [ui.pkZdjecie, ui.pkWidoki, ui.pkOpis, ui.pkUsunOst, ui.pkAnuluj, ui.pkZip]) el.disabled = !pk || pakiet.zapis;
+  ui.pkZapisz.disabled = !pk || pakiet.zapis || !drive.connected;
+  ui.pkStart.disabled = !!pk;
+  if (pk && document.activeElement !== ui.pkOpis && ui.pkOpis.value !== pk.komentarz) ui.pkOpis.value = pk.komentarz;
+  if (!pk) ui.pkOpis.value = '';
+  ui.pkModel.checked = pakiet.opcje.model;
+  ui.pkInfo.textContent = (pakiet.status ? pakiet.status + ' · ' : '') + 'Folder: ' + pakietCelTekst() + (pk ? '/' + pk.nazwa : '') + (pakiet.ostatni && !pk ? ' · ostatni: ' + pakiet.ostatni : '');
 }
 // ============================================================================
 // TRYB HOLOGRAMU: części jak świecące hologramy (poświata krawędzi, linie skanowania) + projektor pod modelem
@@ -4924,7 +5741,7 @@ function migawka() {                            // krótki szum z dwoma trzaskam
   } catch { /* bez dźwięku */ }
 }
 
-function zrobBlysk() {
+function zrobBlysk(kolor = 0xffffff) {
   if (CONFIG.BLYSK_JASNOSC > 0) {
     if (!blysk) {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({
@@ -4936,6 +5753,7 @@ function zrobBlysk() {
     blysk.mesh.scale.setScalar(Math.max(0.3, camera.near * 4));
     blysk.t = CONFIG.BLYSK_S;
     blysk.mesh.material.opacity = CONFIG.BLYSK_JASNOSC;
+    blysk.mesh.material.color.setHex(kolor);
     blysk.mesh.visible = true;
   }
   migawka();
@@ -5057,6 +5875,8 @@ async function zapiszStep(naDrive) {
   if (!parts.length) { say('Brak modelu do zapisu'); return null; }
   if (naDrive && !drive.connected) { say('Google Drive niepołączony'); return null; }
   if (zapisTrwa) { say('Zapis już trwa…'); return null; }
+  const glb = pliki.find((f) => f.format === 'glb' && parts.some((p) => p.zr && p.zr.typ === 'plik' && p.zr.plik === f.id && isVisibleDeep(p.mesh)));
+  if (glb) { say(`„${glb.nazwa}” to plik GLB (same siatki, bez brył) — zapis STEP nie jest możliwy. Do CAD użyj pliku STEP (np. biblioteka/szafa_narzedziowa.step).`); return null; }
   zapisTrwa = true;
   try {
     say('Zapis STEP: ładuję geometrię…');
@@ -5069,6 +5889,7 @@ async function zapiszStep(naDrive) {
       const f = pliki.find((x) => x.id === id);
       if (!f) continue;
       if (f.format === 'iges') throw new Error(`„${f.nazwa}”: zapis części z pliku IGES nie jest obsługiwany (zapisz go w CAD jako STEP)`);
+      if (f.format === 'glb') throw new Error(`„${f.nazwa}”: plik GLB to same siatki (bez brył) — zapisz STEP z oryginalnego pliku STEP (np. biblioteka/*.step)`);
       const { jest } = await silnik.wykonaj('mamPlik', { id });
       if (!jest || !f.ramki) {
         say(`Zapis STEP: czytam bryły „${f.nazwa}”…`);
@@ -5190,7 +6011,8 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get pliki() { return pliki; }, zapiszStep, loadFiles, copyParts, hideObjects, selectObject, grupujZaznaczone, rozgrupujZaznaczone,
     get grupyCzesci() { return grupyCzesci; }, get selectedMeshes() { return selectedMeshes; },
     get manekiny() { return manekiny; }, get wybranyManekin() { return wybranyManekin; }, get wciel() { return wciel; }, get manekinRoot() { return manekinRoot; },
-    get controls() { return controls; }, get camera() { return camera; }, mkStan, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
+    get controls() { return controls; }, get camera() { return camera; }, mkStan, kolizjeStat, get kartki() { return kartki; }, get edycjaKartki() { return edycjaKartki; },
+    kartkaStan, akcjaKartki, KARTKA, najglebszaKolizja, pakiet, akcjaPakietu, plikiPakietu, editSetText, closeNoteEditor, get edit() { return edit; }, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
@@ -5213,6 +6035,7 @@ function tick() {
     else if (wciel) wcielenieXR(dt);                                  // jesteś manekinem
     else handleXRInput(dt);
     aktualizujDlonie();
+    aktualizujPakietHud();
   } else {
     controls.update();
   }

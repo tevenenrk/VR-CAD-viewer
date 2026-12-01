@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -76,7 +76,8 @@ FAKE_GIS = """window.google = { accounts: { oauth2: {
   revoke: (t, cb) => cb && cb() } } };"""
 GEMINI_TEXT = "sprawdzić luz na prowadnicy"
 FOLDER = "application/vnd.google-apps.folder"
-CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,OPTIONS"}
+CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
+        "Access-Control-Expose-Headers": "Location"}
 
 class GoogleMock:
     def __init__(self):
@@ -88,7 +89,7 @@ class GoogleMock:
             "x1": {"id": "x1", "name": "notatki.txt", "mimeType": "text/plain", "parents": ["fC"], "size": "10"},
             "p1": {"id": "p1", "name": "panorama.jpg", "mimeType": "image/jpeg", "parents": ["fC"], "size": "137316"},
         }
-        self.uploads, self.gemini, self.n = [], [], 0
+        self.uploads, self.gemini, self.n, self.wznawialne = [], [], 0, {}
 
     def path_of(self, fid):
         names = []
@@ -108,14 +109,26 @@ class GoogleMock:
     def drive(self, route):
         req = route.request
         if req.method == "OPTIONS": return route.fulfill(status=204, headers=CORS)
-        if req.headers.get("authorization") != "Bearer tok-test": return route.fulfill(status=401, body="{}", headers=CORS)
         u = urllib.parse.urlparse(req.url); qs = urllib.parse.parse_qs(u.query)
+        if "upload_id" in qs and req.method == "PUT":       # wysyłka wznawialna: druga część (sam plik, bez logowania)
+            meta = self.wznawialne.pop(qs["upload_id"][0])
+            raw = req.post_data_buffer
+            self.n += 1; fid = f"u{self.n}"
+            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
+            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": raw[:2] == b"\xff\xd8", "dane": raw, "wznawialna": True})
+            return self.ok(route, {"id": fid, "name": meta["name"]})
+        if req.headers.get("authorization") != "Bearer tok-test": return route.fulfill(status=401, body="{}", headers=CORS)
+        if "/upload/drive/v3/files" in u.path and qs.get("uploadType") == ["resumable"]:
+            self.n += 1; uid = f"r{self.n}"
+            self.wznawialne[uid] = json.loads(req.post_data)
+            return route.fulfill(status=200, body="", headers={**CORS, "Location": f"https://www.googleapis.com/upload/drive/v3/files?upload_id={uid}"})
         if "/upload/drive/v3/files" in u.path:
             raw = req.post_data_buffer
             meta = json.loads(re.search(rb"\r\n\r\n(\{.*?\})\r\n--", raw, re.S).group(1))
+            dane = re.search(rb"\}\r\n--[^\r]+\r\nContent-Type: [^\r]+\r\n\r\n(.*)\r\n--[^\r]+--$", raw, re.S)
             self.n += 1; fid = f"u{self.n}"
             self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
-            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": b"\xff\xd8" in raw})
+            self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": b"\xff\xd8" in raw, "dane": dane.group(1) if dane else b""})
             return self.ok(route, {"id": fid, "name": meta["name"]})
         m = re.match(r"/drive/v3/files/([^/]+)$", u.path)
         if m and qs.get("alt") == ["media"]:
@@ -1300,6 +1313,26 @@ def test_manekin(browser):
     check("wcielenie + kontroler: dłoń manekina przy kontrolerze; grip chwyta TYLKO część do manipulacji",
           r["dl"] < 0.06 and not r["inn"] and r["nazwy"] == ["Wspornik_L"] and abs(r["ruch"] - 0.1) < 0.01 and r["cof"] < 1e-6, str(r))
 
+    # kolizja z częścią, której nie wolno ruszać: opór dłoni, czerwony znacznik i podświetlenie, wibracja, dźwięk
+    r = E("""const m = V.manekiny[0], st0 = { ...V.kolizjeStat };
+             const plyta = T.part('Plyta_bazowa'), box = new THREE.Box3().setFromObject(plyta), cel = T.centerOf('Wspornik_L');
+             const p = [cel.x + 0.06, box.max.y - 0.004, cel.z];
+             await T.gripAt('right', p); await T.frames(6);
+             const g = V.grips[V.controllers.indexOf(T.ctrl('right'))];
+             const kontroler = g.localToWorld(new THREE.Vector3(...V.CONFIG.KONTROLER_NA_DLON_POZ));
+             const nadg = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3());
+             const dlon = g.getWorldPosition(new THREE.Vector3()).add(nadg.clone().sub(kontroler));   // środek dłoni manekina
+             const wnetrze = V.najglebszaKolizja(dlon, V.CONFIG.KOLIZJA_DLON_R * 0.8);
+             const em = [].concat(plyta.material)[0].emissive.getHex();
+             const st1 = { ...V.kolizjeStat };
+             await T.gripAt('right', [p[0], box.max.y + 0.25, p[2]]); await T.frames(4);
+             return { podniesiona: nadg.y - kontroler.y, wnetrze: wnetrze ? wnetrze.glebokosc : 0, em, czerwony: V.CONFIG.KOLIZJA_KOLOR,
+                      kontakty: st1.kontakty - st0.kontakty, wibracje: st1.wibracje - st0.wibracje, dzwieki: st1.dzwieki - st0.dzwieki,
+                      emPo: [].concat(plyta.material)[0].emissive.getHex() };""")
+    check("kolizja: dłoń manekina zatrzymuje się na części nie do ruszania (opór)", r["podniesiona"] > 0.02 and r["wnetrze"] < 0.004, str(r))
+    check("kolizja: część świeci na czerwono, kontroler wibruje, dźwięk; po odsunięciu znika",
+          r["em"] == r["czerwony"] and r["kontakty"] > 0 and r["wibracje"] > 0 and r["dzwieki"] > 0 and r["emPo"] != r["czerwony"], str(r))
+
     # śledzenie dłoni: odkładasz kontrolery
     r = E("""dev.primaryInputMode = 'hand';
              for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && c.userData.inputSource.hand); k++) await T.frames(2);
@@ -1347,12 +1380,32 @@ def test_manekin(browser):
     page.screenshot(path=str(OUT / "screenshot_manekin.png"))
 
     # powrót do kontrolerów i wyjście (Y)
-    r = E("""dev.primaryInputMode = 'controller';
+    r = E("""const m = V.manekiny[0];
+             m.root.updateMatrixWorld(true);
+             const przed = m.root.worldToLocal(m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()));
+             dev.primaryInputMode = 'controller';
              for (let k = 0; k < 100 && !V.controllers.every(c => c.userData.inputSource && !c.userData.inputSource.hand); k++) await T.frames(2);
-             T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(4);
-             const m = V.manekiny[0], r0 = m.root.position.clone();
+             const o = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             T.pose('left', [o.x - 0.25, o.y - 0.5, o.z - 0.25]); T.pose('right', [o.x + 0.3, o.y - 0.5, o.z - 0.3]); await T.frames(8);
+             m.root.updateMatrixWorld(true);
+             const po = m.root.worldToLocal(m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()));
+             window.__zamr = { zostala: po.distanceTo(przed), zamroz: V.wciel.zamroz.P, dlonWidac: m.dlonie.P.grupa.visible };
+             // spust (poza panelem) = prawa ręka wraca do kontrolera; lewa zostaje
+             await T.click('right', 'trigger'); await T.frames(6);
+             const g = V.grips[V.controllers.indexOf(T.ctrl('right'))];
+             window.__zamr.wrocila = m.k.nadgarstekP.getWorldPosition(new THREE.Vector3()).distanceTo(g.localToWorld(new THREE.Vector3(...V.CONFIG.KONTROLER_NA_DLON_POZ)));
+             window.__zamr.lewaZamr = V.wciel.zamroz.L;
+             m.root.updateMatrixWorld(true);
+             const lewaPrzed = m.root.worldToLocal(m.k.nadgarstekL.getWorldPosition(new THREE.Vector3()));
+             const r0 = m.root.position.clone();
              await T.click('left', 'y-button'); await T.frames(3);
-             return { wciel: !!V.wciel, s: V.pivot.scale.x, s0: window.__skala0, glowa: m.glowaGrupa.visible, zostal: m.root.position.distanceTo(r0) < 1e-6, ile: V.manekiny.length, strona: V.pal.page };""")
+             m.root.updateMatrixWorld(true);
+             const lewaPo = m.root.worldToLocal(m.k.nadgarstekL.getWorldPosition(new THREE.Vector3()));
+             return { ...window.__zamr, lewaZostala: lewaPo.distanceTo(lewaPrzed),
+                      wciel: !!V.wciel, s: V.pivot.scale.x, s0: window.__skala0, glowa: m.glowaGrupa.visible, zostal: m.root.position.distanceTo(r0) < 1e-6, ile: V.manekiny.length, strona: V.pal.page };""")
+    check("odkładasz dłonie i bierzesz kontrolery: ręce manekina zostają w ostatniej pozycji; spust = ręka wraca do kontrolera",
+          r["zostala"] < 0.01 and r["zamroz"] and r["dlonWidac"] and r["wrocila"] < 0.06 and r["lewaZamr"], str(r))
+    check("Y wychodzi z manekina, a zamrożona lewa ręka zostaje tam, gdzie była", r["lewaZostala"] < 0.01, str(r))
     check("Y = wyjście z manekina: model wraca do poprzedniej skali, manekin zostaje w ostatniej pozycji",
           not r["wciel"] and abs(r["s"] - r["s0"]) < 1e-9 and r["glowa"] and r["zostal"] and r["ile"] == 1 and r["strona"] == "manekin", str(r))
     r = E("""V.paletteAction('mk:po:nowy'); V.paletteAction('mk:wciel'); await T.frames(4);
@@ -1366,6 +1419,257 @@ def test_manekin(browser):
     page.close()
     ctx.close()
     check("manekin: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
+def test_szkic2d(browser):
+    print("\n=== CZĘŚĆ 8: SZKIC 2D NA KARTCE (warstwy, rysiki, nacisk spustu) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    ctx.add_init_script(script=IWER_INIT)
+    GoogleMock().install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE, dev = window.__xrDevice; {js} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);
+         // rysik w punkcie (u, v) kartki, d = odległość od kartki (m)
+         T.naKartce = (k, u, v, d = 0.005) => {
+           const pl = new THREE.Vector3(u - k.szer / 2, v - k.wys / 2, 0);
+           k.root.updateMatrixWorld(true);
+           const pw = k.root.localToWorld(pl), n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+           T.tipAt('right', pw.clone().addScaledVector(n, d).toArray(), n.clone().negate().toArray());
+         };""")
+    r = E("""const h = await T.palClick('tool:szkic2d');
+             const strona = V.pal.page;
+             await T.palClick('k2:orient:doMnie'); await T.palClick('k2:rozmiar:A3');
+             T.pose('right', [0.1, 1.3, -0.4], [0.1, 3.0, -0.4]); await T.frames(4);   // promień w górę (w nic) — kartka przy rysiku
+             await T.click('right', 'trigger'); await T.frames(3);
+             const k = V.edycjaKartki, oko = V.renderer.xr.getCamera().getWorldPosition(new THREE.Vector3());
+             const n = k ? new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld) : null;
+             const doOka = k ? oko.clone().sub(k.root.getWorldPosition(new THREE.Vector3())).setY(0).normalize() : null;
+             return { h, strona, jest: !!k, ile: V.kartki.length, rozm: k && k.rozmiar, warstwy: k && k.warstwy.length, przodem: n ? n.dot(doOka) : 0, pion: n ? Math.abs(n.y) : 1 };""")
+    check("Szkic 2D: postaw kartkę (A3, pionowo, przodem do Ciebie)", r["h"] == "tool:szkic2d" and r["strona"] == "szkic2d" and r["jest"] and r["ile"] == 1
+          and r["rozm"] == "A3" and r["warstwy"] == 2 and r["przodem"] > 0.95 and r["pion"] < 0.05, str(r))
+    r = E("""const k = V.edycjaKartki, w0 = k.warstwy[0];
+             const kreska = async (u0, u1, v, nacisk) => {
+               T.naKartce(k, u0, v); await T.frames(2);
+               T.btn('right', 'trigger', nacisk); await T.frames(2);
+               for (let i = 1; i <= 8; i++) { T.naKartce(k, u0 + (u1 - u0) * i / 8, v); await T.frames(1); }
+               T.btn('right', 'trigger', 0); await T.frames(3);
+             };
+             await kreska(0.05, 0.20, 0.15, 0.25);       // lekko — ołówek, warstwa 1
+             await kreska(0.05, 0.20, 0.10, 1.0);        // mocno
+             const k1 = w0.kreski[0], k2 = w0.kreski[1];
+             const img = w0.ctx.getImageData(0, 0, k.W, k.H).data;
+             const px = (u, v) => img[(Math.round(k.H - v * k.pxNaM) * k.W + Math.round(u * k.pxNaM)) * 4 + 3];
+             const lekko = px(0.12, 0.15), mocno = px(0.12, 0.10), pusto = px(0.3, 0.25);
+             // daleko od kartki nie rysuje
+             T.naKartce(k, 0.1, 0.2, 0.15); await T.frames(2); T.btn('right', 'trigger', 0.8); await T.frames(4); T.btn('right', 'trigger', 0); await T.frames(2);
+             return { n: w0.kreski.length, pkt: k1 && k1.pkt.length, rysik: k1 && k1.rysik, n1: k1 && k1.pkt[2][2], n2: k2 && k2.pkt[2][2], lekko, mocno, pusto };""")
+    check("rysik: kreski na warstwie „Szkic” ołówkiem; mocniejszy nacisk = ciemniejsza kreska; daleko od kartki nie rysuje",
+          r["n"] == 2 and r["pkt"] >= 5 and r["rysik"] == "olowek" and r["n2"] > r["n1"] and r["mocno"] > r["lekko"] > 0 and r["pusto"] == 0, str(r))
+    r = E("""const k = V.edycjaKartki;
+             await T.palClick('k2:warstwa:1');
+             const rysik = V.kartkaStan.rysik;
+             T.naKartce(k, 0.1, 0.05); await T.frames(2); T.btn('right', 'trigger', 0.6); await T.frames(2);
+             for (let i = 1; i <= 6; i++) { T.naKartce(k, 0.1 + 0.02 * i, 0.05); await T.frames(1); }
+             T.btn('right', 'trigger', 0); await T.frames(3);
+             const n1 = k.warstwy[1].kreski.length;
+             await T.palClick('k2:wid:0');
+             const ukryta = !k.warstwy[0].mesh.visible;
+             await T.click('right', 'b-button');            // cofa ukrycie warstwy
+             const widac = k.warstwy[0].mesh.visible;
+             await T.click('right', 'b-button');            // cofa kreskę na warstwie 2
+             const n1b = k.warstwy[1].kreski.length;
+             await T.palClick('k2:warstwa:0'); await T.palClick('k2:rysik:gumka');
+             T.naKartce(k, 0.12, 0.15); await T.frames(2); T.btn('right', 'trigger', 0.7); await T.frames(4); T.btn('right', 'trigger', 0); await T.frames(2);
+             const poGumce = k.warstwy[0].kreski.length;
+             await T.click('right', 'b-button');
+             const poCof = k.warstwy[0].kreski.length;
+             await T.palClick('k2:nowaWarstwa');
+             return { rysik, n1, ukryta, widac, n1b, poGumce, poCof, warstwy: k.warstwy.length, aktywna: k.aktywna };""")
+    check("warstwy: druga warstwa = cienkopis; ukryj / pokaż warstwę; B cofa kreskę i ukrycie",
+          r["rysik"] == "cienkopis" and r["n1"] == 1 and r["ukryta"] and r["widac"] and r["n1b"] == 0, str(r))
+    check("gumka usuwa kreskę z aktywnej warstwy (B przywraca); + Warstwa", r["poGumce"] == 1 and r["poCof"] == 2 and r["warstwy"] == 3 and r["aktywna"] == 2, str(r))
+    r = E("""const k = V.edycjaKartki;
+             await T.palClick('k2:gotowe');
+             const po = { edycja: !!V.edycjaKartki, tool: V.S ? V.S.tool : null, strona: V.pal.page };
+             // jeden element: grip na kartce przenosi całość
+             const c = k.root.getWorldPosition(new THREE.Vector3());
+             T.tipAt('right', c.toArray()); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = T.ctrl('right').userData.held, trzyma = !!(held && held.meshes && held.meshes[0] === k.root);
+             T.tipAt('right', [c.x, c.y + 0.1, c.z]); await T.frames(4);
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             const ruch = k.root.getWorldPosition(new THREE.Vector3()).sub(c).y;
+             // Wskaż na kartce = okienko → Rysuj dalej
+             V.paletteAction('tool:wskaz'); await T.frames(2);
+             const c2 = k.root.getWorldPosition(new THREE.Vector3()), n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+             T.pose('right', c2.clone().addScaledVector(n, 0.3).add(new THREE.Vector3(0.05, 0.05, 0)).toArray(), c2.clone().add(new THREE.Vector3(0.05, 0.05, 0)).toArray()); await T.frames(4);
+             await T.click('right', 'trigger'); await T.frames(3);
+             const okno = V.okno.mesh.visible && V.okno.obj === k.root;
+             const h = await T.oknoClick('okno:k2:edytuj');
+             return { ...po, trzyma, ruch, okno, h, edycja2: V.edycjaKartki === k, strona2: V.pal.page };""")
+    check("„Gotowe”: szkic jest jednym elementem — grip przenosi całą kartkę", not r["edycja"] and r["strona"] == "narzedzia" and r["trzyma"] and abs(r["ruch"] - 0.1) < 0.01, str(r))
+    check("Wskaż na kartce: okienko → „Rysuj dalej” wraca do edycji", r["okno"] and r["h"] == "okno:k2:edytuj" and r["edycja2"] and r["strona2"] == "szkic2d", str(r))
+    r = E("""await T.palClick('k2:nowa');
+             const p = T.centerOf('Plyta_bazowa'), box = new THREE.Box3().setFromObject(T.part('Plyta_bazowa'));
+             const cel = new THREE.Vector3(p.x + 0.08, box.max.y, p.z + 0.06);
+             T.pose('right', [cel.x, cel.y + 0.3, cel.z + 0.05], cel.toArray()); await T.frames(4);
+             await T.click('right', 'trigger'); await T.frames(3);
+             const k = V.edycjaKartki, n = new THREE.Vector3(0, 0, 1).transformDirection(k.root.matrixWorld);
+             const pk = k.root.getWorldPosition(new THREE.Vector3());
+             return { ile: V.kartki.length, nY: n.y, wys: pk.y - box.max.y };""")
+    check("kartka na ścianie części (celujesz w część i spust)", r["ile"] == 2 and r["nY"] > 0.95 and 0 < r["wys"] < 0.01, str(r))
+    page.screenshot(path=str(OUT / "screenshot_szkic2d.png"))
+    page.close()
+    ctx.close()
+    check("szkic 2D: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
+def test_biblioteka(browser):
+    print("\n=== CZĘŚĆ 9: BIBLIOTEKA — szafa narzędziowa (GLB do gogli) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    watch(page, errors)
+    t0 = time.time()
+    page.goto(f"http://localhost:{PORT}/test/index_local.html")
+    page.evaluate("window.__viewer.CONFIG.SZAFA_URL = '../biblioteka/szafa_narzedziowa.glb'")   # kopia strony leży w test/
+    page.click("#btnSzafa")
+    wait_loaded(page)
+    czas = time.time() - t0
+    r = page.evaluate("""(() => { const V = window.__viewer, n = V.parts.map(p => p.name);
+        const kolor = (nazwa) => { const p = V.parts.find(q => q.name === nazwa); return p ? [].concat(p.mesh.material)[0].color.getHex() : null; };
+        return { ile: V.parts.length, status: document.getElementById('status').textContent, wym: V.modelSize.toArray().map(v => Math.round(v * 1000)),
+                 jest: ['DIN 912 M8x40 - imbus 6', 'DIN 933 M14x80 - klucz 22', 'DIN 7984 M10x30 - imbus 7', 'DIN 7991 M5x20 - imbus 3', 'Klucz imbusowy 6 (DIN 911)',
+                        'Klucz plasko-oczkowy 13', 'Wkretak krzyzowy PH2 x 100 - trzonek', 'Kombinerki 180 - szczeki'].filter(x => !n.includes(x)),
+                 ileSrub: n.filter(x => /^DIN \\d+ M\\d+x\\d+/.test(x)).length,
+                 k912: kolor('DIN 912 M8x40 - imbus 6'), k933: kolor('DIN 933 M8x40 - klucz 13') }; })()""")
+    check("szafa narzędziowa GLB: wczytanie w kilka sekund, 256 śrub z nazwami (rozmiar, klucz), narzędzia",
+          czas < 20 and r["ileSrub"] == 256 and not r["jest"] and 250 < r["ile"] < 450 and r["wym"] == [2436, 2018, 320], f"{czas:.1f} s; {r}")
+    check("kolory: DIN 933 ocynk (jasne), DIN 912 czernione", r["k912"] is not None and r["k933"] is not None and (r["k912"] & 0xff) < 0x40 < (r["k933"] & 0xff), str(r))
+    page.set_input_files("#fileAdd", str(ROOT / "biblioteka" / "sruby_DIN933.glb"))
+    page.wait_for_function("window.__viewer.pliki.length === 2", timeout=30000)
+    r = page.evaluate("""(async () => { const V = window.__viewer; const ile = V.parts.length; await V.zapiszStep(false);
+        return { ile, msg: document.getElementById('msg') ? document.getElementById('msg').textContent : '' }; })()""")
+    check("„Dodaj plik” zestawu GLB; zapis STEP z GLB = jasny komunikat", r["ile"] == 332 + 66 and "GLB" in r["msg"], str(r))
+    page.close()
+    ctx.close()
+    check("biblioteka: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
+def test_pakiet(browser):
+    print("\n=== CZĘŚĆ 10: PAKIET DLA AI (zdjęcia z kamerą, rzuty, opis → Google Drive / ZIP) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
+    ctx.add_init_script(script=IWER_INIT + """
+      localStorage.setItem('cad-vr-viewer-token', JSON.stringify({ token: 'tok-test', expires: Date.now() + 3600e3 }));
+      localStorage.setItem('cad-vr-viewer-ustawienia', JSON.stringify({ clientId: 'test-client', autoUpload: true }));""")
+    gm = GoogleMock(); gm.install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    # PC: pakiet → ZIP (bez internetu)
+    page.evaluate("document.getElementById('pkBox').open = true")
+    page.click("#pkStart")
+    badge = page.evaluate("getComputedStyle(document.getElementById('pkBadge')).display")
+    page.click("#btnShot")
+    page.wait_for_function("window.__viewer.pakiet.aktywny && window.__viewer.pakiet.aktywny.zdjecia.length === 1", timeout=20000)
+    page.click("#pkWidoki")
+    page.wait_for_function("window.__viewer.pakiet.aktywny.widoki.length === 7", timeout=60000)
+    page.fill("#pkOpis", "Siłownik ma wysunąć wspornik o 50 mm.")
+    zwykle = page.evaluate("window.__viewer.shotCount !== undefined ? window.__viewer.shotCount : document.getElementById('shotCount').textContent")
+    with page.expect_download(timeout=60000) as d:
+        page.click("#pkZip")
+    zp = OUT / "pakiet_test.zip"
+    d.value.save_as(str(zp))
+    import zipfile
+    z = zipfile.ZipFile(zp)
+    nazwy = z.namelist()
+    js = json.loads(z.read([n for n in nazwy if n.endswith("pakiet.json")][0]))
+    md = z.read([n for n in nazwy if n.endswith("CZYTAJ_MNIE_AI.md")][0]).decode("utf-8")
+    zdj = js["zdjecia_uzytkownika"][0]
+    check("PC: tryb pakietu — plakietka, „Zrzut ekranu” idzie TYLKO do pakietu (zwykłe zrzuty bez zmian)",
+          badge == "block" and str(zwykle) in ("0", "") and len(js["zdjecia_uzytkownika"]) == 1, f"{badge} {zwykle}")
+    check("ZIP: zdjęcie + 7 rzutów + pakiet.json + CZYTAJ_MNIE_AI.md + plik modelu",
+          z.testzip() is None and sum(n.endswith(".jpg") for n in nazwy) == 8 and any(n.endswith("rzuty/przod.jpg") for n in nazwy)
+          and any(n.endswith("model/test_zlozenie.step") for n in nazwy), str(nazwy))
+    check("pakiet.json: kamera zdjęcia (mm, kierunek), części z ramkami, opis, rzuty z mm/piksel",
+          zdj["kamera"] and len(zdj["kamera"]["pozycja_mm"]) == 3 and abs(sum(v * v for v in zdj["kamera"]["kierunek_patrzenia"]) - 1) < 1e-3
+          and len(js["czesci"]) == 4 and all(len(c["ramka_mm"]["min"]) == 3 for c in js["czesci"]) and js["opis_od_uzytkownika"].startswith("Siłownik")
+          and all(w["mm_na_piksel"] > 0 for w in js["rzuty_standardowe"]) and "Scenariusz ruchu" in md and "Siłownik" in md,
+          json.dumps({k: js[k] for k in ("opis_od_uzytkownika",)}, ensure_ascii=False) + str(zdj.get("kamera")))
+    # rzut z przodu: model w kadrze (białe tło, ale nie sam biały obraz)
+    import io
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(z.read([n for n in nazwy if n.endswith("rzuty/przod.jpg")][0]))).convert("L")
+        ciemne = sum(im.histogram()[:200]) / (im.width * im.height)
+        rog = im.getpixel((5, 5))
+        check("rzut z przodu: białe tło, model w kadrze", rog > 240 and 0.01 < ciemne < 0.9, f"róg {rog}, ciemne {ciemne:.3f}")
+    except ImportError:
+        pass
+    page.click("#pkAnuluj") if False else page.evaluate("window.__viewer.pakiet.aktywny = null")
+
+    # gogle: zakładka Pakiet AI, A = zdjęcie do pakietu, rzuty, opis, zapis na Drive
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE; {js_} }})()")
+    E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+         const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+         T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);""")
+    r = E("""await T.palClick('page:pakiet'); const h = await T.palClick('pk:start'); await T.frames(3);
+             const hud = V.renderer.xr.isPresenting && !!V.pakiet.aktywny;
+             await T.click('right', 'a-button');
+             for (let k = 0; k < 100 && V.pakiet.aktywny.zdjecia.length < 1; k++) await T.frames(2);
+             await T.palClick('pk:widoki');
+             for (let k = 0; k < 300 && V.pakiet.aktywny.widoki.length < 7; k++) await T.frames(2);
+             await T.palClick('pk:opis'); await T.frames(2);
+             const strona = V.pal.page;
+             V.editSetText('Pokaż ruch siłownika.'); V.closeNoteEditor(true); await T.frames(2);
+             return { h, hud, zdj: V.pakiet.aktywny.zdjecia.length, rzuty: V.pakiet.aktywny.widoki.length, strona, opis: V.pakiet.aktywny.komentarz,
+                      nazwa: V.pakiet.aktywny.nazwa, kam: V.pakiet.aktywny.zdjecia[0].kamera };""")
+    png = E("await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_pakiet.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    check("gogle: zakładka Pakiet AI → Zacznij; A = zdjęcie do pakietu (z kamerą); rzuty (7); opis klawiaturą / głosem",
+          r["h"] == "pk:start" and r["hud"] and r["zdj"] == 1 and r["rzuty"] == 7 and r["strona"] == "klawiatura" and r["opis"] == "Pokaż ruch siłownika."
+          and r["kam"] and r["kam"]["rzut"] == "perspektywiczny", str({k: r[k] for k in r if k != "kam"}))
+    przed = len(gm.uploads)
+    E("V.CONFIG.DRIVE_PROSTY_MAX_B = 2000;")           # plik modelu pójdzie wysyłką wznawialną
+    E("await T.palClick('pk:zapisz');")
+    for _ in range(300):
+        if page.evaluate("!window.__viewer.pakiet.zapis && !window.__viewer.pakiet.aktywny"): break
+        page.wait_for_timeout(100)
+    up = gm.uploads[przed:]
+    sciezki = [u["path"] for u in up]
+    pj = next((u for u in up if u["name"] == "pakiet.json"), None)
+    js = json.loads(pj["dane"].decode("utf-8")) if pj else {}
+    model = next((u for u in up if u["name"] == "test_zlozenie.step"), None)
+    pref = f"CAD VR Viewer/vr/pakiety_ai/{r['nazwa']}/"       # model nie z folderu projektu → Mój dysk/CAD VR Viewer
+    check("zapis na Google Drive: folder vr/pakiety_ai/<pakiet>/ z podfolderami zdjecia/ i rzuty/",
+          len(up) == 11 and all(p.startswith(pref) for p in sciezki) and pref + "zdjecia/zdjecie_01.jpg" in sciezki and pref + "rzuty/izometria_2.jpg" in sciezki
+          and pref + "CZYTAJ_MNIE_AI.md" in sciezki, str(sciezki[:4]) + f" … ({len(up)})")
+    check("duży plik modelu wysłany „w kawałkach” (wznawialnie), pakiet.json z opisem; pakiet zamknięty, ostatni zapamiętany",
+          model and model.get("wznawialna") and model["dane"][:3] == b"ISO" and js.get("opis_od_uzytkownika") == "Pokaż ruch siłownika."
+          and page.evaluate("window.__viewer.pakiet.ostatni").endswith(r["nazwa"]), str(model and {k: model[k] for k in ("name", "path")}))
+    page.close()
+    ctx.close()
+    check("pakiet: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
 def test_szkicownik_browser(browser):
@@ -2075,7 +2379,7 @@ time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_biblioteka, test_pakiet, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:

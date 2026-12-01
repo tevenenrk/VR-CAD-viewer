@@ -97,6 +97,16 @@ check('wcielenie: po przejściu 1 m stopy poszły za ciałem', Math.abs(st - (-1
 for (let i = 0; i < 60; i++) w.wcielenieKrok({ oko: { p: new THREE.Vector3(0, 1.0, -1.045), q: qG }, rece: { L: null, P: null } }, 1 / 60);
 w.root.updateMatrixWorld(true);
 check('wcielenie: przysiad — stopy na podłodze, oko nisko', sw(w.k.kostkaL).y < 0.1 && Math.abs(sw(w.oko).y - 1.0) < 0.06, `${r3(sw(w.k.kostkaL))} oko ${r3(sw(w.oko))}`);
+// ręka „zostaje”: po odłożeniu dłoni cel ręki nie zmienia się względem ciała
+for (let i = 0; i < 10; i++) w.wcielenieKrok({ oko: { p: new THREE.Vector3(0, 1.0, -1.045), q: qG }, rece: { L: null, P: { p: new THREE.Vector3(0.3, 0.7, -1.3), q: new THREE.Quaternion() } } }, 1 / 60);
+w.root.updateMatrixWorld(true);
+const przed = w.root.worldToLocal(sw(w.k.nadgarstekP).clone ? w.k.nadgarstekP.getWorldPosition(new THREE.Vector3()) : null);
+for (let i = 0; i < 20; i++) w.wcielenieKrok({ oko: { p: new THREE.Vector3(0, 1.0, -1.045), q: qG }, rece: { L: null, P: { zostaw: true } } }, 1 / 60);
+w.root.updateMatrixWorld(true);
+const po = w.root.worldToLocal(w.k.nadgarstekP.getWorldPosition(new THREE.Vector3()));
+check('wcielenie: ręka „zostaje” w ostatniej pozycji względem ciała', po.distanceTo(przed) < 0.005, `${r3(przed)} → ${r3(po)}`);
+const pk = w.punktyKolizji();
+check('punkty kolizji od pasa w górę (ramiona, łokcie, przedramiona, tułów, głowa)', pk.length === 9 && pk.every((x) => x.r > 0.01 && x.p.y > 0.3), pk.map((x) => x.id).join(','));
 w.zakonczWcielenie();
 check('po wcieleniu głowa widoczna', w.glowaGrupa.visible);
 
