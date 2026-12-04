@@ -15,6 +15,9 @@
 *.stl
 *.STL
 *.gltf
+# projekt programu (.cadvr) ma w środku pliki STEP klienta
+*.cadvr
+*.CADVR
 # Wyjątek: własne złożenie testowe wygenerowane przez test/make_test_step.py
 !test/test_zlozenie.step
 
@@ -39,6 +42,7 @@ test/screenshot_szkic2d.png
 test/pakiet_test.zip
 test/panel_pakiet.png
 test/panel_montaz.png
+test/panel_projekt.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg

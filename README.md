@@ -7,6 +7,28 @@ Przeglądarka modeli CAD (STEP / IGES / STL, np. eksport z SolidWorksa) w przegl
 **Model testowy od razu po otwarciu:** https://tevenenrk.github.io/VR-CAD-viewer/?model=test/test_zlozenie.step
 (po wczytaniu przestaw w panelu „Góra: Z”).
 
+## Projekt (.cadvr) — zapis całej pracy i dalsza praca później
+
+**Projekt** to jeden plik `.cadvr`, w którym jest wszystko, co zrobisz w programie: oryginalne pliki STEP / STL,
+przesunięcia, kopie, kolory, ukrycia, półprzezroczystość, grupy, części „bez przekroju” i „do manipulacji”, przekrój,
+rozstrzelenie, rysunki, miary, komentarze, kartki Szkicu 2D, zdjęcia w przestrzeni, manekiny (z zapamiętanymi pozycjami),
+elementy Montażu, belki i **bryły Szkicownika** (dalej edytowalne — przy wejściu w Szkicownik wracają jako bryły).
+Otwierasz go jak zwykły model i pracujesz dalej. Plik STEP do CAD robisz osobno („Zapisz STEP”), kiedy chcesz.
+
+- **PC:** pole „Nazwa projektu” + **Zapisz projekt** (pobiera `nazwa.cadvr`), **Projekt na Drive**, **Otwórz projekt**
+  (albo zwykłe „Otwórz”, albo przeciągnięcie pliku na okno).
+- **Gogle:** X → Menu → **Zapisz projekt (Drive)** (bez połączenia z Drive: zapis do pamięci gogli, „Ostatnie”),
+  **Pobierz .cadvr**. Otwieranie: Menu → Google Drive albo Ostatnie.
+- **Google Drive:** `<folder projektu>/vr/<nazwa>.cadvr` (bez wybranego projektu: `Mój dysk/CAD VR Viewer/vr/`).
+  Ponowny zapis **nadpisuje ten sam plik** — poprzednie wersje są w historii pliku na Drive (prawy klik → Zarządzaj wersjami).
+  Projekt otwarty z `<projekt>/vr/` ustawia folder projektu na `<projekt>` (zrzuty, STEP, pakiety AI trafiają tam).
+- **Autozapis:** co 3 minuty (i przy wyjściu z gogli / zamykaniu karty), tylko gdy coś się zmieniło, program trzyma kopię pracy
+  w pamięci przeglądarki. Po zamknięciu bez zapisu przy następnym uruchomieniu pyta „Znaleziono niezapisaną pracę… Przywrócić?”
+  (PC: ramka pod przyciskami; gogle: Menu → „Przywróć pracę z …”). Na Drive nic nie idzie samo.
+- W Szkicowniku zapis projektu nie działa — najpierw „Wróć do podglądu”.
+- Plik `.cadvr` to zwykły ZIP (`projekt.json` + `pliki/` + `geometrie/` + `obrazy/` + `szkicownik/`). Ma w środku pliki klienta —
+  nie wrzucaj go do publicznego repozytorium (`.gitignore` go blokuje).
+
 ## Pliki: kilka plików w jednym złożeniu, zapis STEP
 
 - **Otwórz STEP / STL** — zamyka poprzedni model. Zaznaczenie kilku plików naraz = jedno złożenie.
@@ -190,7 +212,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze), podłoga z przyklejaniem; pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze), podłoga z przyklejaniem; pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -298,7 +320,7 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (217 sprawdzeń, w tym manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż z podłogą, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (238 sprawdzeń, w tym projekt .cadvr, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż z podłogą, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

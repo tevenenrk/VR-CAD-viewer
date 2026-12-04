@@ -76,7 +76,7 @@ FAKE_GIS = """window.google = { accounts: { oauth2: {
   revoke: (t, cb) => cb && cb() } } };"""
 GEMINI_TEXT = "sprawdzić luz na prowadnicy"
 FOLDER = "application/vnd.google-apps.folder"
-CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS",
+CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,OPTIONS",
         "Access-Control-Expose-Headers": "Location"}
 
 class GoogleMock:
@@ -113,11 +113,20 @@ class GoogleMock:
         if "upload_id" in qs and req.method == "PUT":       # wysyłka wznawialna: druga część (sam plik, bez logowania)
             meta = self.wznawialne.pop(qs["upload_id"][0])
             raw = req.post_data_buffer
+            if "aktualizuj" in meta:                     # nowa treść istniejącego pliku (ten sam id)
+                fid = meta["aktualizuj"]; self.files[fid]["dane"] = raw
+                self.uploads.append({"name": self.files[fid]["name"], "path": self.path_of(fid), "jpeg": False, "dane": raw, "wznawialna": True, "aktualizacja": True})
+                return self.ok(route, {"id": fid, "name": self.files[fid]["name"]})
             self.n += 1; fid = f"u{self.n}"
-            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
+            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"], "dane": raw, "size": str(len(raw))}
             self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": raw[:2] == b"\xff\xd8", "dane": raw, "wznawialna": True})
             return self.ok(route, {"id": fid, "name": meta["name"]})
         if req.headers.get("authorization") != "Bearer tok-test": return route.fulfill(status=401, body="{}", headers=CORS)
+        mu = re.match(r"/upload/drive/v3/files/([^/]+)$", u.path)
+        if mu and req.method == "PATCH" and qs.get("uploadType") == ["resumable"]:
+            self.n += 1; uid = f"r{self.n}"
+            self.wznawialne[uid] = {"aktualizuj": mu.group(1)}
+            return route.fulfill(status=200, body="", headers={**CORS, "Location": f"https://www.googleapis.com/upload/drive/v3/files?upload_id={uid}"})
         if "/upload/drive/v3/files" in u.path and qs.get("uploadType") == ["resumable"]:
             self.n += 1; uid = f"r{self.n}"
             self.wznawialne[uid] = json.loads(req.post_data)
@@ -127,13 +136,16 @@ class GoogleMock:
             meta = json.loads(re.search(rb"\r\n\r\n(\{.*?\})\r\n--", raw, re.S).group(1))
             dane = re.search(rb"\}\r\n--[^\r]+\r\nContent-Type: [^\r]+\r\n\r\n(.*)\r\n--[^\r]+--$", raw, re.S)
             self.n += 1; fid = f"u{self.n}"
-            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"]}
+            self.files[fid] = {"id": fid, "name": meta["name"], "mimeType": meta.get("mimeType", ""), "parents": meta["parents"], "dane": dane.group(1) if dane else b""}
+            self.files[fid]["size"] = str(len(self.files[fid]["dane"]))
             self.uploads.append({"name": meta["name"], "path": self.path_of(fid), "jpeg": b"\xff\xd8" in raw, "dane": dane.group(1) if dane else b""})
             return self.ok(route, {"id": fid, "name": meta["name"]})
         m = re.match(r"/drive/v3/files/([^/]+)$", u.path)
         if m and qs.get("alt") == ["media"]:
             if m.group(1) == "p1":           # zdjęcie 360° na tło
                 return self.ok(route, (ROOT / "tla" / "kosmos_planeta.jpg").read_bytes(), "image/jpeg")
+            if "dane" in self.files.get(m.group(1), {}):   # plik wcześniej wysłany przez program (np. projekt .cadvr)
+                return self.ok(route, self.files[m.group(1)]["dane"], "application/octet-stream")
             return self.ok(route, STEP.read_bytes(), "application/octet-stream")
         if u.path == "/drive/v3/files" and req.method == "POST":
             meta = json.loads(req.post_data)
@@ -145,7 +157,9 @@ class GoogleMock:
             parent = re.search(r"'([^']+)' in parents", q).group(1)
             name = re.search(r"name='((?:[^'\\]|\\.)*)'", q)
             res = [f for f in self.files.values() if f["parents"][0] == parent
-                   and (not name or f["name"] == name.group(1)) and ("mimeType=" not in q or f["mimeType"] == FOLDER)]
+                   and (not name or f["name"] == name.group(1)) and ("mimeType=" not in q or f["mimeType"] == FOLDER)
+                   and ("mimeType!=" not in q or f["mimeType"] != FOLDER)]
+            res = [{k: v for k, v in f.items() if k != "dane"} for f in res]
             res.sort(key=lambda f: (f["mimeType"] != FOLDER, f["name"]))
             return self.ok(route, {"files": res})
         route.fulfill(status=404, body="{}", headers=CORS)
@@ -2462,13 +2476,253 @@ def test_szkicownik_vr(browser):
     check("szkicownik VR: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
+# Migawka stanu pracy (do porównania przed zapisem i po otwarciu projektu)
+STAN_JS = """(() => {
+  const V = window.__viewer, r5 = (x) => Math.round(x * 1e5) / 1e5;
+  const ms = (m) => (Array.isArray(m.material) ? m.material : [m.material]);
+  const mt = (o) => { o.updateMatrix(); return Array.from(o.matrix.elements).map(r5); };
+  return {
+    czesci: V.parts.map((p) => ({ n: p.name, m: mt(p.mesh), v: p.mesh.visible, k: ms(p.mesh).map((x) => x.color.getHexString()),
+                                 o: ms(p.mesh).map((x) => x.userData.origColor.getHexString()), pol: !!p.mesh.userData.ghost, bp: !!p.bezPrzekroju,
+                                 g: p.grupa || null, kopia: !!p.kopia, typ: p.zr && p.zr.typ, man: !!p.manipulacja, sciezka: p.path.join('/'),
+                                 tri: p.mesh.geometry.index ? p.mesh.geometry.index.count : 0 })),
+    drzewo: V.treeRows.map((r) => r.name + (r.obj.visible ? '' : ' [ukryte]')),
+    grupy: V.grupyCzesci.map((g) => g.id + ':' + g.nazwa),
+    rys: V.strokes.map((s) => [s.points.length, r5(s.radii[1]), s.color, s.grupa, mt(s.root).join()]),
+    miary: V.measures.map((m) => m.text),
+    kom: V.notes.map((n) => [n.num, n.text, n.part && n.part.name]),
+    kartki: V.kartki.map((k) => [k.nazwa, k.rozmiar, k.warstwy.length, k.ileKresek(), k.kratka, mt(k.root).join()]),
+    zdj: V.zdjecia.map((z) => [z.nazwa, z.bezTla, z.przezr, r5(z.szer), r5(z.wys), mt(z.root).join()]),
+    mk: V.manekiny.map((m) => [m.nazwa, r5(m.H), m.nogi, m.root.position.toArray().map(r5).join()]),
+    przekroj: [V.section.on, V.section.axis, r5(V.section.local.constant)],
+    roz: V.rozstrzelF, gora: document.getElementById('upAxis').value,
+    pliki: V.pliki.map((f) => f.id + ':' + f.nazwa),
+  };
+})()"""
+
+def test_projekt(browser):
+    print("\n=== CZĘŚĆ 11: PROJEKT .cadvr (zapis całej pracy, otwarcie, Google Drive, autozapis, Szkicownik) ===")
+    errors = []
+    ctx = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
+    ctx.add_init_script(script=IWER_INIT + """
+      localStorage.setItem('cad-vr-viewer-token', JSON.stringify({ token: 'tok-test', expires: Date.now() + 3600e3 }));
+      localStorage.setItem('cad-vr-viewer-ustawienia', JSON.stringify({ clientId: 'test-client' }));""")
+    gm = GoogleMock(); gm.install(ctx)
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    stl = OUT / "test_szescian.stl"
+    zapisz_stl_szescian(stl)
+    page.set_input_files("#fileAdd", str(stl))
+    page.wait_for_function("window.__viewer.pliki.length === 2", timeout=30000)
+    E = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, THREE = V.THREE; {js_} }})()")
+    # różnorodna praca: przesunięcie, kolor, półprzezroczystość, ukrycie, bez przekroju, kopia, grupa, Montaż, rysunek, miara,
+    # komentarz, kartka z kreską, zdjęcie, manekin, przekrój, rozstrzelenie
+    E("""const P = V.parts;
+         P[0].mesh.position.x += 0.05; P[0].mesh.updateMatrix();
+         V.paintMeshes([P[1].mesh], '#ff2299');
+         V.setGhost(P[2].mesh, true);
+         V.hideObjects([P[3].mesh]);
+         V.ustawBezPrzekroju([P[0].mesh], true);
+         const [k] = V.copyParts([P[1].mesh]); k.position.y += 0.1; k.updateMatrix();
+         V.selectObject(P[0].mesh); V.S.wiele = true; V.selectObject(P[4].mesh); V.grupujZaznaczone(); V.S.wiele = false;
+         V.montazStan.kat = 'sruby'; V.montazStan.norma = 'DIN912'; V.montazStan.d = 8; V.montazStan.L = 40; V.wstawMontaz();
+         V.montazStan.kat = 'klucze'; V.wstawMontaz();
+         const s = new V.Stroke('#0a84ff');
+         for (let i = 0; i < 6; i++) s.addPoint(new THREE.Vector3(0.01 * i, 0.02 * Math.sin(i), 0.05), 0.002 + 0.0005 * i);
+         s.finish(); V.strokes.push(s);
+         const m = new V.Measure(new THREE.Vector3(0, 0, 0)); m.setB(new THREE.Vector3(0.1234, 0, 0)); V.measures.push(m);
+         V.annoRoot.updateMatrixWorld(true);
+         const n = V.createNote(V.annoRoot.localToWorld(new THREE.Vector3(0.02, 0.02, 0.02)), null, P[0].mesh); n.setText('Sprawdzić luz ąęś');
+         const kk = new V.Kartka({ rozmiar: 'A3', nazwa: 'Szkic testowy' });
+         kk.warstwy[0].kreski.push({ rysik: 'olowek', kolor: '#202124', pkt: [[0.05, 0.05, 1], [0.15, 0.1, 0.5]] }); kk.przerysuj(kk.warstwy[0]);
+         kk.ustawKratke(false); kk.root.position.set(0.1, 0.2, 0.3); kk.rodzic = V.annoRoot; V.annoRoot.add(kk.root); V.kartki.push(kk);
+         const cv = document.createElement('canvas'); cv.width = 64; cv.height = 32; const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 32); x.fillStyle = '#c00'; x.fillRect(10, 5, 20, 20);
+         const zb = await new Promise((ok) => cv.toBlob(ok, 'image/png'));
+         const z = await V.wstawZdjecie(zb, 'szkic_klienta.png'); V.akcjaZdjecia(z, 'tlo');
+         const mk = V.dodajManekina(95); mk.root.position.x += 0.2; mk.ustawNogi('kuca');
+         V.setSectionAxis('Y', 0.01);
+         V.ustawRozstrzelenie(0.3);""")
+    przed = page.evaluate(STAN_JS)
+    with page.expect_download(timeout=60000) as d:
+        page.click("#btnProjZapisz")
+    plik = OUT / "projekt_test.cadvr"
+    d.value.save_as(str(plik))
+    import zipfile
+    z = zipfile.ZipFile(plik)
+    nazwy = z.namelist()
+    pj = json.loads(z.read("projekt.json"))
+    check("„Zapisz projekt”: jeden plik .cadvr (ZIP) — projekt.json, oba pliki CAD, siatki Montażu, zdjęcie",
+          z.testzip() is None and d.value.suggested_filename == "test_zlozenie.cadvr" and sum(n.startswith("pliki/") for n in nazwy) == 2
+          and any(n.endswith("test_zlozenie.step") for n in nazwy) and sum(n.startswith("geometrie/") for n in nazwy) == 2
+          and sum(n.startswith("obrazy/") for n in nazwy) == 1 and pj["format"] == "cadvr", str(nazwy))
+    check("projekt.json: części (z pliku po numerze, kopia, Montaż), rysunek, miara, komentarz, kartka, zdjęcie, manekin, widok",
+          len(pj["czesci"]) == len(przed["czesci"]) and sum("nr" in c for c in pj["czesci"]) == 5 and sum("kopiaZ" in c for c in pj["czesci"]) == 1
+          and sum("geo" in c for c in pj["czesci"]) == 2 and len(pj["rysunki"]) == 1 and len(pj["miary"]) == 1 and pj["komentarze"]["lista"][0]["tekst"] == "Sprawdzić luz ąęś"
+          and len(pj["kartki"]) == 1 and len(pj["zdjecia"]) == 1 and len(pj["manekiny"]) == 1 and pj["widok"]["gora"] == "Z" and pj["widok"]["rozstrzel"] == 0.3,
+          f"{len(pj['czesci'])} części")
+    # inny model (zamyka pracę), potem otwarcie projektu
+    page.set_input_files("#fileInput", str(stl))
+    page.wait_for_function("window.__viewer.pliki.length === 1 && window.__viewer.parts.length === 1", timeout=30000)
+    E("V.hideObjects([V.parts[0].mesh]);")
+    page.select_option("#upAxis", "Y")
+    page.set_input_files("#projFile", str(plik))
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=90000)
+    status = page.evaluate("document.getElementById('status').textContent")
+    po = page.evaluate(STAN_JS)
+    rozne = [k for k in przed if przed[k] != po[k]]
+    check("otwarcie projektu: wszystko jak przed zapisem (części, kolory, ukrycia, kopie, grupy, Montaż, rysunki, miary, komentarze, kartka, zdjęcie, manekin, przekrój, rozstrzelenie, oś)",
+          not rozne, status.replace("\n", " | ") + (f" RÓŻNICE: {rozne} " + str([(przed[k], po[k]) for k in rozne])[:600] if rozne else ""))
+    r = E("""return { stol: V.placementMode, undo: V.undoStack.length, nazwa: V.projektPlik && V.projektPlik.nazwa, ost: V.recentList.map((x) => x.name),
+                  wymiary: V.modelSize.toArray().map((x) => Math.round(x * 1000)), zmiana: V.licznikZmian === V.zmianyZapisane };""")
+    check("po otwarciu: pusta lista cofania, projekt w „Ostatnich”, nic do autozapisu", r["undo"] == 0 and "projekt_test.cadvr" in r["ost"] and r["zmiana"]
+          and r["nazwa"] == "projekt_test.cadvr", str(r))
+    # dalsza praca na otwartym projekcie: przesunięcie kopii działa, zapis STEP dalej działa (części z pliku powiązane)
+    E("const k = V.parts.find((p) => p.kopia); k.mesh.position.z += 0.02; k.mesh.updateMatrix();")
+    with page.expect_download(timeout=120000) as d2:
+        page.click("#btnSaveStep")
+    sp = OUT / "zapis_projekt.step"
+    d2.value.save_as(str(sp))
+    lista = czytaj_step(sp)
+    nazwy_step = sorted(x["nazwa"] for x in lista)
+    check("otwarty projekt → „Zapisz STEP”: części z obu plików + kopia (ukryta część pominięta)",
+          "test_szescian" in nazwy_step and sum("(kopia)" in n for n in nazwy_step) == 1 and len(lista) == 5, str(nazwy_step))
+
+    # Google Drive: zapis do Mój dysk/CAD VR Viewer/vr, drugi zapis nadpisuje ten sam plik, otwarcie z Drive
+    przed_up = len(gm.uploads)
+    E("V.CONFIG.DRIVE_PROSTY_MAX_B = 2000;")
+    page.click("#btnProjDrive")
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Zapisano projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=60000)
+    up1 = gm.uploads[przed_up:]
+    E("V.parts[0].mesh.position.z += 0.01; V.parts[0].mesh.updateMatrix(); document.getElementById('status').textContent = '';")
+    page.click("#btnProjDrive")
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Zapisano projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=60000)
+    up2 = gm.uploads[przed_up + len(up1):]
+    pliki_cadvr = [f for f in gm.files.values() if f["name"] == "projekt_test.cadvr"]
+    check("Drive: projekt w „CAD VR Viewer/vr/”, drugi zapis nadpisuje ten sam plik (bez kopii)",
+          len(up1) == 1 and up1[0]["path"] == "CAD VR Viewer/vr/projekt_test.cadvr" and len(up2) == 1 and up2[0].get("aktualizacja")
+          and len(pliki_cadvr) == 1 and up2[0]["dane"][:2] == b"PK", str([u["path"] for u in up1 + up2]))
+    fid = pliki_cadvr[0]["id"]
+    vr_folder = pliki_cadvr[0]["parents"][0]
+    r = E(f"""V.browser.stack = [{{ id: 'root', name: 'Mój dysk' }}, {{ id: '{gm.files[vr_folder]['parents'][0]}', name: 'CAD VR Viewer' }}, {{ id: '{vr_folder}', name: 'vr' }}];
+              await V.browserList();
+              const i = V.browser.items.findIndex((x) => x.name === 'projekt_test.cadvr');
+              V.hideObjects([V.parts[1].mesh]);
+              document.getElementById('status').textContent = '';
+              const it = V.browser.items[i];
+              return {{ i, open: it && it.open }};""")
+    E("""const it = V.browser.items.find((x) => x.name === 'projekt_test.cadvr');
+         const i = V.browser.items.indexOf(it);
+         V.paletteAction('drvi:' + i);""")
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=90000)
+    r2 = E("""return { widac: V.parts[1].mesh.visible, z: Math.round(V.parts[0].mesh.position.z * 1e5), proj: V.settings.project && V.settings.project.name,
+                       drive: V.projektPlik && V.projektPlik.driveId };""")
+    check("Drive: plik .cadvr widoczny w przeglądarce plików i otwiera się z Drive (stan z drugiego zapisu, folder projektu = nad „vr”)",
+          r["open"] and r2["widac"] and r2["drive"] == fid and r2["proj"] == "CAD VR Viewer", str(r) + str(r2))
+
+    # autozapis: zmiana → kopia w pamięci przeglądarki → nowe uruchomienie pyta „Przywrócić?”
+    r = E("""V.hideObjects([V.parts[2].mesh]); const ok = await V.autozapis(); const drugi = await V.autozapis();
+             return { ok, drugi, ile: V.autozapisStan.ile };""")
+    check("autozapis: po zmianie zapisuje kopię, bez zmian nie powtarza", r["ok"] and not r["drugi"], str(r))
+    page.close()
+    page = ctx.new_page()
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html")
+    page.wait_for_function("getComputedStyle(document.getElementById('autoBox')).display === 'block'", timeout=20000)
+    tekst = page.evaluate("document.getElementById('autoText').textContent")
+    page.click("#autoPrzywroc")
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=90000)
+    r = E("""return { ukryta: !V.parts[2].mesh.visible, n: V.parts.length, box: getComputedStyle(document.getElementById('autoBox')).display, niezapisane: V.zmianyZapisane !== V.licznikZmian };""")
+    check("nowe uruchomienie: „Znaleziono niezapisaną pracę… Przywrócić?” → praca wraca (z ostatnią zmianą)",
+          "projekt_test" in tekst and r["ukryta"] and r["n"] == len(przed["czesci"]) and r["box"] == "none" and r["niezapisane"], tekst + " " + str(r))
+    # gogle: Menu → Zapisz projekt (Drive)
+    page.wait_for_function("!document.getElementById('btnVR').disabled", timeout=10000)
+    page.click("#btnVR")
+    page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+    page.evaluate(HELPERS)
+    page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+    E2 = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T, THREE = V.THREE; {js_} }})()")
+    E2("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+          const p = T.ctrl('right').getWorldPosition(new THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+          T.pose('left', [-0.25, 1.1, -0.25]); T.pose('right', [0.3, 1.1, -0.3]); await T.frames(5);""")
+    przed_up = len(gm.uploads)
+    r = E2("""await T.palClick('page:menu'); const h = await T.palClick('proj:zapisz');
+              for (let k = 0; k < 200 && !document.getElementById('status').textContent.startsWith('Zapisano projekt'); k++) await T.frames(2);
+              return { h, st: document.getElementById('status').textContent, zap: V.zmianyZapisane === V.licznikZmian };""")
+    png = E2("await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_projekt.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    up = gm.uploads[przed_up:]
+    check("gogle: Menu → „Zapisz projekt (Drive)” → plik w CAD VR Viewer/vr (nadpisany)", r["h"] == "proj:zapisz" and len(up) == 1 and up[0]["path"].endswith("vr/projekt_test.cadvr") and r["zap"],
+          str(r["st"])[:120])
+    page.close()
+    ctx.close()
+    check("projekt: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+def test_projekt_szkicownik(browser):
+    print("\n=== CZĘŚĆ 12: PROJEKT + SZKICOWNIK (bryły zapisane w projekcie, dalsza edycja po otwarciu) ===")
+    errors = []
+    page = browser.new_page(viewport={"width": 1280, "height": 800}, accept_downloads=True)
+    watch(page, errors)
+    page.goto(f"http://localhost:{PORT}/test/index_local.html?model=test_zlozenie.step")
+    wait_loaded(page)
+    page.select_option("#upAxis", "Z")
+    E = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer, THREE = V.THREE; {js_} }})()")
+    E("await V.przelaczSzkicownik(true);")
+    page.wait_for_function("window.__viewer.szkicownik && window.__viewer.szkicownik.stanSilnika === 'gotowy'", timeout=120000)
+    r = E("""const S = V.szkicownik;
+             await S.przejmijOryginal();
+             const b = await S.projekt.dodaj({ typ: 'prostopadloscian', dx: 120, dy: 60, dz: 30 }, { poz: [300, 0, 0] });
+             const w = await S.projekt.dodaj({ typ: 'walec', r: 20, h: 80 }, { poz: [300, 150, 0] });
+             const wynik = await S.projekt.boolean(b.id, w.id, 'roznica');
+             await V.przelaczSzkicownik(false);
+             return { bryly: S.projekt.bryly.length, czesci: V.parts.length, szk: V.parts.filter((p) => p.zr && p.zr.typ === 'szkic').length,
+                      vol: Math.round(wynik.objetosc) };""")
+    przed = page.evaluate(STAN_JS)
+    with page.expect_download(timeout=60000) as d:
+        page.click("#btnProjZapisz")
+    plik = OUT / "projekt_szk_test.cadvr"
+    d.value.save_as(str(plik))
+    import zipfile
+    zz = zipfile.ZipFile(plik)
+    sz = json.loads(zz.read("projekt.json"))["szkicownik"]
+    br = json.loads(zz.read("szkicownik/bryly.json"))
+    check("projekt ze Szkicownikiem: bryły (oryginał + wynik operacji) i powiązania z częściami w pliku",
+          len(br) == r["bryly"] and len(sz["powiazania"]) == r["bryly"] and any(b["def"]["typ"] == "boolean" for b in br) and any(b.get("brep") for b in br),
+          f"{len(br)} brył, {len(sz['powiazania'])} powiązań, {r}")
+    page.reload()
+    page.wait_for_function("window.__viewer && document.getElementById('status')", timeout=20000)
+    page.set_input_files("#projFile", str(plik))
+    page.wait_for_function("document.getElementById('status').textContent.startsWith('Projekt') || document.getElementById('status').textContent.startsWith('Błąd')", timeout=90000)
+    po = page.evaluate(STAN_JS)
+    rozne = [k for k in przed if przed[k] != po[k]]
+    check("otwarcie: części ze Szkicownika widać od razu (bez ładowania geometrii OpenCascade)",
+          not rozne and E("return !V.szkicownik && !!V.szkZapis;"), str(rozne) + str([(przed[k], po[k]) for k in rozne])[:500])
+    E("const p = V.parts.find((q) => q.zr && q.zr.typ === 'szkic'); p.mesh.position.x += 0.05; p.mesh.updateMatrix();")
+    E("await V.przelaczSzkicownik(true);")
+    page.wait_for_function("window.__viewer.szkicownik && window.__viewer.szkicownik.aktywny && window.__viewer.szkicownik.stanSilnika === 'gotowy' && !window.__viewer.szkZapis", timeout=120000)
+    r2 = E("""const S = V.szkicownik;
+              const b = S.projekt.bryly.find((x) => x.def.typ === 'boolean');
+              const ile = S.projekt.bryly.length, wezly = S.wezly.size, pow = S.powiazania.size;
+              const k = await S.projekt.kopiuj([b.id], [0, 0, 100]);
+              await V.przelaczSzkicownik(false);
+              return { ile, wezly, pow, poz: b.poz.map(Math.round), czesci: V.parts.length, szk: V.parts.filter((p) => p.zr && p.zr.typ === 'szkic').length };""")
+    check("wejście w Szkicownik po otwarciu: bryły odtworzone (z powiązaniami), przesunięcie z podglądu przeniesione",
+          r2["ile"] == r["bryly"] and r2["wezly"] == r["bryly"] and r2["pow"] == r["bryly"], str(r2))
+    check("dalsza edycja: kopia bryły po wyjściu = jedna nowa część (bez dublowania starych)",
+          r2["czesci"] == r["czesci"] + 1 and r2["szk"] == r["szk"] + 1, f"{r['czesci']} → {r2['czesci']}")
+    page.close()
+    check("projekt + Szkicownik: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
+
+# ---------------------------------------------------------------------------
 server = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT)], cwd=ROOT,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_montaz, test_pakiet, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_montaz, test_pakiet, test_projekt, test_projekt_szkicownik, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:
