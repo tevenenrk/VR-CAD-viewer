@@ -57,6 +57,7 @@
   textarea { min-height: 70px; resize: vertical; }
   #pkBadge { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); background: #ff8a1f; color: #111; font-weight: 700; padding: 6px 14px; border-radius: 16px; display: none; z-index: 30; }
   #zdjBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #16222a; border: 1px solid #1f5d73; display: none; }
+  #autoBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #1a2a1f; border: 1px solid #2f7a45; display: none; }
   #noteBox { margin: 6px 0; padding: 8px; border-radius: 8px; background: #26241a; border: 1px solid #6b5a1a; display: none; }
   #cloudFiles { margin-top: 6px; font-size: 13px; max-height: 260px; overflow: auto; }
   #cloudFiles .f { padding: 5px 4px; border-bottom: 1px solid #2a2e35; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
@@ -72,7 +73,7 @@
   <h1>CAD VR Viewer <span>v0.5</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
-    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
+    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf,.cadvr">
     <label class="btn" for="fileAdd" title="Dokłada plik do tego, co już jest wczytane">Dodaj plik</label>
     <label class="btn" for="zdjFile" title="Zdjęcie albo szkic (JPG / PNG) jako płytka w przestrzeni">Wstaw zdjęcie</label>
     <input type="file" id="zdjFile" hidden multiple accept="image/*">
@@ -98,6 +99,17 @@
     <button id="btnSaveStep" title="Zapisuje całe złożenie z widocznymi częściami (przesunięcia, kopie, bryły ze Szkicownika) jako STEP">Zapisz STEP</button>
     <button id="btnSaveStepDrive" title="Zapis STEP do folderu projektu/cad na Google Drive">Zapisz STEP na Drive</button>
   </div>
+  <div class="row" title="Projekt = cała praca (modele, przesunięcia, kopie, kolory, rysunki, komentarze, zdjęcia, manekiny, bryły Szkicownika) w jednym pliku .cadvr">
+    <input type="text" id="projNazwa" placeholder="Nazwa projektu" style="width:150px">
+    <button id="btnProjZapisz" title="Pobiera plik .cadvr na komputer">Zapisz projekt</button>
+    <button id="btnProjDrive" title="Zapis do <folder projektu>/vr na Google Drive (nadpisuje plik o tej nazwie, Drive trzyma poprzednie wersje)">Projekt na Drive</button>
+    <label class="btn" for="projFile" title="Otwiera plik .cadvr (zamyka obecną pracę)">Otwórz projekt</label>
+    <input type="file" id="projFile" hidden accept=".cadvr">
+  </div>
+  <div id="autoBox">
+    <div id="autoText" style="margin-bottom:6px"></div>
+    <div class="row"><button id="autoPrzywroc" class="primary">Przywróć</button><button id="autoOdrzuc">Pomiń</button></div>
+  </div>
   <div id="status">Wybierz plik .step / .stp (eksport z SolidWorksa).</div>
   <div id="msg"></div>
   <div id="picked">
@@ -113,6 +125,11 @@
       <button id="partGroup" title="Zaznacz kilka części z Ctrl i kliknij">Grupuj zaznaczone</button>
       <button id="partUngroup">Rozgrupuj</button>
       <button id="partManip" title="Jako manekin (wcielenie) tę część chwytasz dłonią albo gripem">Do manipulacji</button>
+    </div>
+    <div class="row" title="Nazwy i opisy trafiają do pakietu dla AI (pakiet.json, CZYTAJ_MNIE_AI.md) i do projektu .cadvr">
+      <button id="partOpis">Opisz część</button>
+      <button id="grNazwa">Nazwij grupę</button>
+      <button id="grOpis">Opisz grupę</button>
     </div>
   </div>
   <div id="zdjBox">
@@ -374,6 +391,10 @@ const CONFIG = {
   GEMINI_MODEL: 'gemini-flash-latest',   // można zmienić w Ustawieniach
   GEMINI_URL: 'https://generativelanguage.googleapis.com/v1beta/models/',
   VOICE_MAX_SECONDS: 30,       // nagranie kończy się samo po tym czasie
+  VOICE_CISZA_S: 2.5,          // …albo po tylu sekundach ciszy, gdy już coś powiedziałeś (0 = tylko przycisk „Stop”)
+  VOICE_PROG_GLOSNOSCI: 0.015, // głośność (0–1), powyżej której mikrofon uznaje, że mówisz
+  DYKTUJ_OD_RAZU_GOGLE: true,  // w goglach edytor tekstu (komentarz, nazwa/opis grupy, opis części) od razu zaczyna słuchać
+  DYKTUJ_OD_RAZU_PC: false,    // na PC — od razu słucha (true) czy czeka na „Dyktuj” (false)
 
   // Chmura: Google Drive
   GOOGLE_CLIENT_ID: '585137806413-e3vdbbdjisgejsf10amuakf89bhbrtii.apps.googleusercontent.com',  // Client ID Roberta (publiczny, to nie hasło); panel „Ustawienia” może go nadpisać
@@ -386,9 +407,15 @@ const CONFIG = {
   PAKIET_TLO: 0xffffff,                   // tło widoków standardowych (białe = czytelne dla AI)
   PAKIET_KOLOR: 0xff8a1f,                 // błysk i napis „PAKIET AI” — widać, że zdjęcie idzie do pakietu
   DRIVE_CAD_FOLDER: 'cad',                // plik otwarty z <projekt>/cad → folder projektu = <projekt>
-  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf'],
+  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf', 'cadvr'],
+  // Projekt (.cadvr) = jeden plik ZIP: projekt.json (stan pracy) + oryginalne pliki CAD + zdjęcia + siatki brył
+  PROJEKT_EXT: 'cadvr',
+  PROJEKT_WERSJA: 1,
+  DRIVE_PROJEKT_PATH: ['vr'],             // projekt na Drive: <folder projektu>/vr/<nazwa>.cadvr (zapis nadpisuje — Drive trzyma poprzednie wersje)
+  AUTOZAPIS_CO_S: 180,                    // kopia zapasowa w pamięci przeglądarki co tyle sekund (tylko gdy coś się zmieniło)
+  AUTOZAPIS_SPRAWDZ_CO_S: 15,             // jak często sprawdzać, czy już czas na kopię
   NATIVE_EXT: ['sldprt', 'sldasm', 'slddrw'],  // SolidWorks — przeglądarka nie umie ich otworzyć
-  RECENT_MAX: 6,               // ile ostatnich plików pamiętać w przeglądarce (do otwarcia z menu w goglach)
+  RECENT_MAX: 8,               // ile ostatnich plików pamiętać w przeglądarce (do otwarcia z menu w goglach)
 
   HIGHLIGHT_RGB: 0xff7a00,     // wskazana / wybrana część
   HIGHLIGHT_INTENSITY: 0.55,
@@ -448,12 +475,12 @@ THREE.Mesh.prototype.raycast = acceleratedRaycast;     // szybkie wskazywanie na
 const $ = (id) => document.getElementById(id);
 const ui = {};
 for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot', 'btnNote', 'status', 'msg', 'picked', 'pickedText',
-  'partColor', 'partColorReset', 'partHide', 'partGhost', 'partGroup', 'partUngroup', 'tree', 'drop', 'shotCount', 'shots', 'shotsDownload', 'shotsClear', 'treeAll', 'treeOnly', 'treeHide',
+  'partColor', 'partColorReset', 'partHide', 'partGhost', 'partGroup', 'partUngroup', 'partOpis', 'grNazwa', 'grOpis', 'tree', 'drop', 'shotCount', 'shots', 'shotsDownload', 'shotsClear', 'treeAll', 'treeOnly', 'treeHide',
   'noteBox', 'noteTitle', 'noteText', 'noteVoice', 'noteSave', 'noteDelete', 'noteCancel', 'noteStatus',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'projNazwa', 'btnProjZapisz', 'btnProjDrive', 'projFile', 'autoBox', 'autoText', 'autoPrzywroc', 'autoOdrzuc', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -487,6 +514,9 @@ const TOOLS = { wskaz: 'Wskaż', rysuj: 'Rysuj', szkic2d: 'Szkic 2D', belka: 'Be
 const GRABS = { model: 'Cały model', czesc: 'Część', grupa: 'Sfera' };
 
 let strokes = [], measures = [], notes = [], undoStack = [];
+let licznikZmian = 0, zmianyZapisane = 0;     // zmiany od początku / stan przy ostatnim zapisie (autozapis tylko po zmianach)
+let projektPlik = null;                       // otwarty / zapisany projekt: { nazwa, driveId }
+let wczytywanieProjektu = false, szkZapis = null;   // szkZapis: bryły Szkicownika z projektu — odtwarzane przy wejściu w Szkicownik
 let treeRows = [];                            // { obj, name, depth, isPart, cb } — drzewo złożenia (PC i gogle)
 const cadBox = new THREE.Box3();              // wymiary modelu w układzie pliku CAD (m)
 let noteCounter = 0;
@@ -567,6 +597,7 @@ function init() {
   refreshShots();
   refreshRecent();
   wczytajZapamietaneTlo();
+  startAutozapisu();
   setInterval(() => { syncCloudUI(); if (drive.connected && settings.autoUpload) uploadPendingShots(false); }, 30000);
   exposeDebug();
 
@@ -715,19 +746,22 @@ async function loadUrl(url, opcje = {}) {
 
 // meta: undefined = plik z dysku, obiekt = skąd (np. Google Drive), false = nie zapisuj w „ostatnich” (już tam jest)
 // opcje.dodaj: dołóż do wczytanego modelu zamiast go zamykać
+// opcje.idPliku: identyfikator pliku z projektu (.cadvr) — odwołują się do niego części i bryły Szkicownika
+// Wynik: true = wczytano
 async function loadBuffer(buffer, name, meta, opcje = {}) {
+  if (extOf(name) === CONFIG.PROJEKT_EXT) return otworzProjekt(buffer, name, meta, opcje);
   const format = detectFormat(name);
   if (!format) {
     const msg = CONFIG.NATIVE_EXT.includes(extOf(name))
       ? `„${name}” to plik SolidWorksa — przeglądarka nie umie go otworzyć. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`
       : `„${name}” to nie STEP/IGES/STL/GLB. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
     setStatus(msg); say(msg);
-    return;
+    return false;
   }
   const blob = new Blob([buffer]);              // kopia (oryginał idzie do wątku importu)
   lastFile = { blob, name };
   const dodaj = !!(opcje.dodaj && cadRoot);
-  const plik = { id: 'f' + (++licznikPlikow), nazwa: name, format, blob };
+  const plik = { id: opcje.idPliku || 'f' + (++licznikPlikow), nazwa: name, format, blob };
   if (meta !== false) rememberFile(blob, name, meta || { source: 'dysk' });
 
   const q = CONFIG.QUALITY[ui.quality.value] || CONFIG.QUALITY.srednia;
@@ -738,6 +772,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   if (renderer.xr.isPresenting) pal.msg = `Wczytywanie „${name}”…`;
   setButtons(false);
   const t0 = performance.now();
+  let ok = false;
   try {
     const result = format === 'stl' ? await parseStl(buffer, name) : format === 'glb' ? await parseGlb(buffer) : await parseCad(buffer, format, params);
     if (!result || !result.success) throw new Error('plik uszkodzony lub nieobsługiwany');
@@ -750,11 +785,15 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
     document.title = name + ' — CAD VR Viewer';
     say((dodaj ? `Dodano „${name}”` : `Wczytano „${name}”`) + `: ${loadInfo.stats.parts} części`);
     if (renderer.xr.isPresenting && pal.page === 'menu') pal.page = 'narzedzia';
+    if (!dodaj && !wczytywanieProjektu) { projektPlik = null; zmianyZapisane = licznikZmian; }   // nowy model: nie ma jeszcze czego chronić
+    else if (!wczytywanieProjektu) licznikZmian++;
+    ok = true;
   } catch (e) {
     setStatus('Błąd odczytu: ' + e.message);
     say('Błąd odczytu: ' + e.message);
   }
   setButtons(true);
+  return ok;
 }
 
 function renderLoadStatus() {
@@ -803,7 +842,8 @@ function buildModel(result, plik = { id: 'f0' }, dodaj = false) {
       mesh.updateMatrix();
       mesh.userData.origMatrix = mesh.matrix.clone();   // do „Reset części”
       tris += geo.index.count / 3;
-      const p = { mesh, name: partName, path: [...curPath, partName].filter((v, i, a) => i === 0 || v !== a[i - 1]), zr: { typ: 'plik', plik: plik.id } };
+      const p = { mesh, name: partName, path: [...curPath, partName].filter((v, i, a) => i === 0 || v !== a[i - 1]), zr: { typ: 'plik', plik: plik.id },
+                  nr: parts.length - czesciPrzed };   // numer części w pliku (wiązanie z zapisem projektu)
       mesh.userData.part = p;
       p.el = addTreeRow(mesh, partName, depth + (groupRow ? 1 : 0), true);
       parts.push(p);
@@ -969,7 +1009,7 @@ function clearModel() {
   label.sprite.visible = false;
   kartki.forEach((k) => k.dispose()); kartki = []; edycjaKartki = null;
   strokes = []; measures = []; notes = []; undoStack = []; visibleCache = null;
-  grupyCzesci = []; S.wiele = false;
+  grupyCzesci = []; grupyRozwiazane.clear(); S.wiele = false;
   rozstrzel.f = 0; syncRozstrzelUI();
   zamknijOkno();
   holo.materialy.clear();
@@ -1040,6 +1080,7 @@ function hideObjects(objs) {
 // (w STEP jako podzłożenie). Wskazanie części z grupy zaznacza całą grupę; Rozgrupuj ją rozbija.
 // ----------------------------------------------------------------------------
 let grupyCzesci = [], licznikGrupCzesci = 0;
+const grupyRozwiazane = new Map();                // id → grupa (nazwa, opis) — żeby B po „Rozgrupuj” przywróciło też nazwę
 const grupaCzesci = (p) => (p && p.grupa ? grupyCzesci.find((g) => g.id === p.grupa) || null : null);
 // element, który może być w grupie: część (mesh.userData.part) albo rysunek (stroke.root.userData.stroke)
 const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || mesh.userData.zdjecie || mesh.userData.kartka || null : null);
@@ -1058,7 +1099,7 @@ function rozszerzOGrupy(meshes) {             // chwyt części z grupy = cała 
 function sprzatnijGrupyCzesci() {
   for (const g of [...grupyCzesci]) {
     const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id), ...zdjecia.filter((z) => z.grupa === g.id), ...kartki.filter((k) => k.grupa === g.id)];
-    if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); }
+    if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); grupyRozwiazane.set(g.id, g); }
   }
   odswiezGrupyWDrzewie();
 }
@@ -1074,15 +1115,50 @@ const opisElementow = (lista) => {
   const nc = lista.filter((o) => !(o instanceof Stroke)).length, nr = lista.length - nc;
   return [nc ? `${nc} części` : '', nr ? `${nr} rys.` : ''].filter(Boolean).join(' + ');
 };
+// Nowa grupa; przy kopii grupy nazwa i opis przechodzą na kopię („… (kopia)”)
+const domyslnaNazwaGrupy = (g) => 'Grupa ' + String(g.id).replace(/^g/, '');
+const maWlasnaNazwe = (g) => !!g && g.nazwa !== domyslnaNazwaGrupy(g);
+function nowaGrupa(zrodloId = null) {
+  const g = { id: 'g' + (++licznikGrupCzesci), nazwa: '', opis: '' };
+  g.nazwa = domyslnaNazwaGrupy(g);
+  const z = zrodloId && grupyCzesci.find((x) => x.id === zrodloId);
+  if (z && maWlasnaNazwe(z)) g.nazwa = z.nazwa.replace(/ \(kopia\)$/, '') + ' (kopia)';
+  if (z && z.opis) g.opis = z.opis;
+  grupyCzesci.push(g);
+  return g;
+}
+
+// Nazwa i opis grupy / opis części — wpisane albo podyktowane; trafiają do pakietu dla AI (pakiet.json, CZYTAJ_MNIE_AI.md),
+// do projektu .cadvr, a nazwa grupy także do drzewa i do STEP (podzłożenie)
+function odswiezPoOpisie() {
+  odswiezGrupyWDrzewie();
+  if (selectedObj && ui.picked.style.display !== 'none') showPicked(selectedObj);
+}
+function nazwijGrupe(g) {
+  if (!g) { say('To nie jest grupa — najpierw zgrupuj elementy'); return null; }
+  const ile = opisElementow(elementyGrupy(g.id).map(obiektGrupy).filter(Boolean));
+  return edytujTekst({ tytul: `Nazwa grupy (${ile})`, tekst: maWlasnaNazwe(g) ? g.nazwa : '', podpowiedz: 'Nazwa grupy, np. „Chwytak lewy”',
+    ustaw: (t) => { g.nazwa = t.replace(/\s+/g, ' ').trim() || domyslnaNazwaGrupy(g); odswiezPoOpisie(); } });
+}
+function opiszGrupe(g) {
+  if (!g) { say('To nie jest grupa — najpierw zgrupuj elementy'); return null; }
+  return edytujTekst({ tytul: `Opis grupy „${g.nazwa}” (dla pakietu AI)`, tekst: g.opis || '', podpowiedz: 'Co to jest, do czego służy, jak ma się ruszać…',
+    ustaw: (t) => { g.opis = t.trim(); odswiezPoOpisie(); } });
+}
+function opiszCzesc(p) {
+  if (!p) { say('Najpierw wskaż część'); return null; }
+  return edytujTekst({ tytul: `Opis części „${p.name}” (dla pakietu AI)`, tekst: p.opis || '', podpowiedz: 'Co to za część, z czego, do czego służy…',
+    ustaw: (t) => { p.opis = t.trim(); odswiezPoOpisie(); } });
+}
+
 function grupujElementy(meshes) {                // części i rysunki → jedna grupa
   const lista = [...new Set(meshes.map(obiektGrupy).filter(Boolean))];
   if (lista.length < 2) { say('Do grupy potrzeba co najmniej dwóch elementów (części albo rysunków)'); return null; }
   pushUndo({ type: 'grupa', items: lista.map((q) => ({ p: q, prev: q.grupa || null })) });
-  const g = { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-  grupyCzesci.push(g);
+  const g = nowaGrupa();
   lista.forEach((q) => { q.grupa = g.id; });
   sprzatnijGrupyCzesci();
-  say(`${g.nazwa}: ${opisElementow(lista)} — chwytasz je razem (B – cofnij)`);
+  say(`${g.nazwa}: ${opisElementow(lista)} — chwytasz je razem; nazwij ją w okienku części („Nazwa grupy”) (B – cofnij)`);
   return g;
 }
 function rozgrupujElementy(meshes) {
@@ -1177,39 +1253,40 @@ function cloneMaterial(src) {                  // nowy materiał tej samej czę�
 }
 
 // Kopia części w miejscu, w którym teraz jest (oryginał można dalej trzymać i przesuwać)
+// jedna kopia (bez cofania) — też przy odtwarzaniu projektu
+function utworzKopie(m) {
+  const src = m.userData.part;
+  const ms = mats(m).map(cloneMaterial);
+  const c = new THREE.Mesh(m.geometry, Array.isArray(m.material) ? ms : ms[0]);
+  c.userData.sharedGeo = true;
+  c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.scale.copy(m.scale);
+  c.name = src.name + ' (kopia)';
+  c.userData.ghost = !!m.userData.ghost;
+  c.userData.kopiaZ = m;
+  m.parent.add(c);
+  c.updateMatrix();
+  c.userData.origMatrix = c.matrix.clone();
+  const p = { mesh: c, name: c.name, path: [...src.path.slice(0, -1), c.name], kopia: true, zr: src.zr, grupa: null, bezPrzekroju: !!src.bezPrzekroju, opis: src.opis || '' };   // ta sama bryła źródłowa (zapis STEP)
+  c.userData.part = p;
+  const i0 = treeRows.findIndex((r) => r.obj === m);
+  p.el = addTreeRow(c, c.name, i0 >= 0 ? treeRows[i0].depth : 0, true);
+  if (i0 >= 0) {                             // w drzewie zaraz pod oryginałem
+    const tr = treeRows.pop();
+    treeRows.splice(i0 + 1, 0, tr);
+    treeRows[i0].el.after(tr.el);
+  }
+  parts.push(p);
+  return c;
+}
+
 function copyParts(meshes) {
   const copies = [];
-  for (const m of meshes) {
-    const src = m.userData.part;
-    if (!src) continue;
-    const ms = mats(m).map(cloneMaterial);
-    const c = new THREE.Mesh(m.geometry, Array.isArray(m.material) ? ms : ms[0]);
-    c.userData.sharedGeo = true;
-    c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.scale.copy(m.scale);
-    c.name = src.name + ' (kopia)';
-    c.userData.ghost = !!m.userData.ghost;
-    c.userData.kopiaZ = m;
-    m.parent.add(c);
-    c.updateMatrix();
-    c.userData.origMatrix = c.matrix.clone();
-    const p = { mesh: c, name: c.name, path: [...src.path.slice(0, -1), c.name], kopia: true, zr: src.zr, grupa: null, bezPrzekroju: !!src.bezPrzekroju };   // ta sama bryła źródłowa (zapis STEP)
-    c.userData.part = p;
-    const i0 = treeRows.findIndex((r) => r.obj === m);
-    p.el = addTreeRow(c, c.name, i0 >= 0 ? treeRows[i0].depth : 0, true);
-    if (i0 >= 0) {                             // w drzewie zaraz pod oryginałem
-      const tr = treeRows.pop();
-      treeRows.splice(i0 + 1, 0, tr);
-      treeRows[i0].el.after(tr.el);
-    }
-    parts.push(p);
-    copies.push(c);
-  }
+  for (const m of meshes) if (m.userData.part) copies.push(utworzKopie(m));
   visibleCache = null;
   syncGhostButtons();
   const zGrup = new Set(meshes.map((m) => m.userData.part && m.userData.part.grupa));
   if (copies.length > 1 && zGrup.size === 1 && [...zGrup][0]) {   // kopia całej grupy = nowa grupa
-    const g = { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-    grupyCzesci.push(g);
+    const g = nowaGrupa([...zGrup][0]);
     copies.forEach((c) => { c.userData.part.grupa = g.id; });
     odswiezGrupyWDrzewie();
   }
@@ -1237,8 +1314,7 @@ function kopiujTrzymane(meshes) {
   const zGrup = new Set(meshes.map((m) => obiektGrupy(m) && obiektGrupy(m).grupa));
   if (rys.length && czesci.length + rys.length > 1 && zGrup.size === 1 && [...zGrup][0]) {   // kopia całej grupy = nowa grupa
     const g0 = czesci.length && czesci[0].userData.part.grupa;
-    const g = g0 ? grupyCzesci.find((x) => x.id === g0) : { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-    if (!g0) grupyCzesci.push(g);
+    const g = g0 ? grupyCzesci.find((x) => x.id === g0) : nowaGrupa([...zGrup][0]);
     czesci.forEach((c) => { c.userData.part.grupa = g.id; });
     rys.forEach((k) => { k.grupa = g.id; });
   }
@@ -1323,13 +1399,18 @@ function showPicked(obj) {
   const g = p && grupaCzesci(p);
   const st = obj.userData.stroke, gs = st && grupaCzesci(st);
   ui.pickedText.textContent = (selectedMeshes.length > 1 ? `Zaznaczone: ${opisElementow(selectedMeshes.map(obiektGrupy).filter(Boolean))}\n` : '') +
-    (p ? `Część: ${p.name}\nŚcieżka: ${p.path.join(' › ')}` : st ? 'Rysunek' : `Podzłożenie: ${obj.name}`) + (g || gs ? `\nW grupie: ${(g || gs).nazwa}` : '');
+    (p ? `Część: ${p.name}\nŚcieżka: ${p.path.join(' › ')}` : st ? 'Rysunek' : `Podzłożenie: ${obj.name}`) + (g || gs ? `\nW grupie: ${(g || gs).nazwa}` : '') +
+    ((g || gs) && (g || gs).opis ? `\nOpis grupy: ${(g || gs).opis}` : '') + (p && p.opis ? `\nOpis części: ${p.opis}` : '');
   const first = meshesOf(obj)[0];
   if (first) ui.partColor.value = '#' + mats(first)[0].color.getHexString();
   ui.partGhost.classList.toggle('primary', isGhost(obj));
   ui.partNoSection.classList.toggle('primary', selectedMeshes.length > 0 && selectedMeshes.every((m) => m.userData.part && m.userData.part.bezPrzekroju));
   ui.partGroup.disabled = selectedMeshes.length < 2;
   ui.partUngroup.disabled = !selectedMeshes.some((m) => obiektGrupy(m) && obiektGrupy(m).grupa);
+  ui.partOpis.disabled = !p; ui.partOpis.textContent = p && p.opis ? 'Zmień opis części' : 'Opisz część';
+  ui.grNazwa.disabled = ui.grOpis.disabled = !(g || gs);
+  ui.grNazwa.textContent = maWlasnaNazwe(g || gs) ? 'Zmień nazwę grupy' : 'Nazwij grupę';
+  ui.grOpis.textContent = (g || gs) && (g || gs).opis ? 'Zmień opis grupy' : 'Opisz grupę';
   const czM = (selectedMeshes.length ? selectedMeshes : meshesOf(obj)).filter((m) => m.userData.part);
   ui.partManip.disabled = !czM.length;
   ui.partManip.classList.toggle('primary', czM.length > 0 && czM.every((m) => m.userData.part.manipulacja));
@@ -1927,19 +2008,49 @@ function autoPlaceNote(note, anchorW) {
 // ----------------------------------------------------------------------------
 // EDYCJA TEKSTU KOMENTARZA (klawiatura w goglach, klawiatura Quest, głos, panel PC)
 // ----------------------------------------------------------------------------
+// Tytuł edytora: komentarz albo inny tekst (nazwa / opis grupy, opis części, opis pakietu — „udawany komentarz” z polem tytul)
+const tytulEdycji = (note) => note.tytul || `Komentarz ${note.num}` + (note.part ? ` · część: ${note.part.name}` : '');
+
+// Wspólny edytor tekstu (klawiatura w goglach, klawiatura Quest, dyktowanie, pole na PC) dla tekstów innych niż komentarze.
+// ustaw(t) dostaje tekst przy każdej zmianie (też przy cofaniu B).
+function edytujTekst({ tytul, tekst, ustaw, podpowiedz }) {
+  const obj = { num: '', part: null, tytul, podpowiedz, bezUsuwania: true, text: tekst || '', setText(t) { this.text = t; ustaw(t); } };
+  openNoteEditor(obj, false);
+  return obj;
+}
+
 function openNoteEditor(note, isNew) {
   if (edit && edit.note !== note) closeNoteEditor(true);
-  edit = { note, isNew, text: note.text, prevText: note.text, shift: false, voice: '' };
+  edit = { note, isNew, text: note.text, prevText: note.text, shift: false, voice: '', zapiszPoGlosie: false };
   if (renderer.xr.isPresenting) {
     pal.returnPage = pal.page === 'klawiatura' ? pal.returnPage : pal.page;
     pal.page = 'klawiatura';
     S.paletteVisible = true;
   }
   ui.noteBox.style.display = 'block';
-  ui.noteTitle.textContent = `Komentarz ${note.num}` + (note.part ? ` · część: ${note.part.name}` : '');
+  ui.noteTitle.textContent = tytulEdycji(note);
   ui.noteText.value = note.text;
+  ui.noteText.placeholder = note.podpowiedz || 'Treść komentarza…';
+  ui.noteDelete.style.display = note.bezUsuwania ? 'none' : '';
   ui.noteStatus.textContent = '';
+  ui.noteVoice.textContent = 'Dyktuj';
   if (!renderer.xr.isPresenting) setTimeout(() => ui.noteText.focus(), 0);
+  // dyktowanie od razu (gogle: domyślnie tak) — mówisz, potem „Gotowe”
+  const odRazu = renderer.xr.isPresenting ? CONFIG.DYKTUJ_OD_RAZU_GOGLE : CONFIG.DYKTUJ_OD_RAZU_PC;
+  if (odRazu && voice.mode() && !voice.active && !voice.busy) toggleVoice();
+}
+
+// „Gotowe”: jeśli trwa nagrywanie — zatrzymaj, poczekaj na rozpoznany tekst i dopiero wtedy zapisz
+function zakonczEdycje() {
+  if (!edit) return;
+  if (voice.active || voice.busy) {
+    edit.zapiszPoGlosie = true;
+    const st = 'Kończę nagranie i rozpoznaję tekst — zapiszę sam…';
+    edit.voice = st; ui.noteStatus.textContent = st;
+    if (voice.active) voice.stop();
+    return;
+  }
+  closeNoteEditor(true);
 }
 
 function editSetText(t) {
@@ -1960,7 +2071,7 @@ function closeNoteEditor(save) {
   if (save) {
     note.setText(text);
     if (isNew) { pushUndo({ type: 'add', obj: note, list: notes }); say(`Dodano komentarz ${note.num}`); }
-    else if (text !== prevText) { pushUndo({ type: 'text', note, prev: prevText }); say(`Zmieniono komentarz ${note.num}`); }
+    else if (text !== prevText) { pushUndo({ type: 'text', note, prev: prevText }); say(note.tytul ? `${note.tytul}: zapisano (B – cofnij)` : `Zmieniono komentarz ${note.num}`); }
   } else if (isNew) {
     const i = notes.indexOf(note);
     if (i >= 0) notes.splice(i, 1);
@@ -2116,6 +2227,7 @@ function clearAnno(list, what) {
 // COFNIJ
 // ============================================================================
 function pushUndo(u) {
+  licznikZmian++;                                // każda zmiana z cofaniem = praca do ochrony (autozapis)
   undoStack.push(u);
   if (undoStack.length > CONFIG.UNDO_LIMIT) undoStack.shift();
 }
@@ -2123,6 +2235,7 @@ function pushUndo(u) {
 function undo() {
   const u = undoStack.pop();
   if (!u) { say('Nic do cofnięcia'); return; }
+  licznikZmian++;
   cofnijWpis(u);
   if (selectedObj) showPicked(selectedObj);
 }
@@ -2151,7 +2264,8 @@ function cofnijWpis(u) {
     say('Cofnięto przesunięcie');
   } else if (u.type === 'text') {
     u.note.setText(u.prev);
-    say(`Cofnięto zmianę komentarza ${u.note.num}`);
+    if (u.note.tytul && edit && edit.note === u.note) editSetText(u.prev);
+    say(u.note.tytul ? `Cofnięto: ${u.note.tytul}` : `Cofnięto zmianę komentarza ${u.note.num}`);
   } else if (u.type === 'notepos') {
     u.note.setPos(u.prev);
     say('Cofnięto przesunięcie komentarza');
@@ -2192,7 +2306,7 @@ function cofnijWpis(u) {
   } else if (u.type === 'grupa') {
     u.items.forEach(({ p, prev }) => {
       p.grupa = prev;
-      if (prev && !grupyCzesci.some((g) => g.id === prev)) grupyCzesci.push({ id: prev, nazwa: 'Grupa ' + prev.slice(1) });
+      if (prev && !grupyCzesci.some((g) => g.id === prev)) grupyCzesci.push(grupyRozwiazane.get(prev) || { id: prev, nazwa: 'Grupa ' + prev.slice(1), opis: '' });
     });
     sprzatnijGrupyCzesci();
     say('Cofnięto grupowanie');
@@ -2491,30 +2605,37 @@ function layoutPalette() {
       row(650, 100, [{ id: 'grp:wiele', text: 'Zaznaczaj wiele', icon: 'wiele', active: !!S.wiele, flex: 1.3 },
                      { id: 'grp:grupuj', text: 'Grupuj', icon: 'grupuj', disabled: ile < 2 },
                      { id: 'grp:rozgrupuj', text: 'Rozgrupuj', icon: 'rozgrupuj', disabled: !selectedMeshes.some((m) => m.userData.part && m.userData.part.grupa) }], IN0, IN1);
-      info(800, 'Trzymasz część: prawy spust = kopia, A = ukryj · B = cofnij', 40, 'left', '#9aa0a6');
+      card(796, 160, 'Nazwy i opisy — dla pakietu AI (mów albo pisz)');
+      row(836, 100, [{ id: 'cz:opis', text: pp && pp.opis ? 'Opis części ✓' : 'Opisz część', icon: 'komentarz', active: !!(pp && pp.opis), disabled: !pp },
+                     { id: 'grp:nazwa', text: g ? (maWlasnaNazwe(g) ? 'Nazwa: ' + g.nazwa : 'Nazwij grupę') : 'Nazwa grupy', icon: 'grupuj', active: maWlasnaNazwe(g), disabled: !g, flex: 1.6 },
+                     { id: 'grp:opis', text: g && g.opis ? 'Opis grupy ✓' : 'Opisz grupę', icon: 'komentarz', active: !!(g && g.opis), disabled: !g }], IN0, IN1);
+      info(966, 'Trzymasz część: prawy spust = kopia, A = ukryj · B = cofnij', 40, 'left', '#9aa0a6');
     }
     row(1032, 96, [{ id: 'cz:back', text: 'Wróć', icon: 'wroc' }, { id: 'page:drzewo', text: 'Drzewo', icon: 'drzewo' }]);
   } else if (pal.page === 'menu' && pal.menuView === 'glowne') {
-    card(112, 250, 'Plik' + (pliki.length > 1 ? ` — złożenie z ${pliki.length} plików` : ''));
-    row(152, 98, [{ id: 'menu:drive', text: 'Google Drive', icon: 'chmura' }, { id: 'menu:recent', text: 'Ostatnie', icon: 'plik' },
+    card(112, 344, 'Plik' + (projektPlik ? ` — projekt „${projektPlik.nazwa.replace(/\.[^.]+$/, '')}”` : pliki.length > 1 ? ` — złożenie z ${pliki.length} plików` : ''));
+    row(152, 92, [{ id: 'menu:drive', text: 'Google Drive', icon: 'chmura' }, { id: 'menu:recent', text: 'Ostatnie', icon: 'plik' },
                   { id: 'menu:zdjecie', text: 'Zdjęcie / szkic', icon: 'zdjecie', disabled: !drive.connected },
-                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || pliki.length > 1 }], IN0, IN1);
-    row(262, 86, [{ id: 'otw:zastap', text: 'Otwórz: zastąp', active: !pal.dodawanie }, { id: 'otw:dodaj', text: 'Otwórz: dodaj', active: !!pal.dodawanie },
+                  { id: 'menu:reload', text: 'Wczytaj ponownie', icon: 'reset', disabled: !lastFile || (pliki.length > 1 && !projektPlik) }], IN0, IN1);
+    row(254, 82, [{ id: 'otw:zastap', text: 'Otwórz: zastąp', active: !pal.dodawanie }, { id: 'otw:dodaj', text: 'Otwórz: dodaj', active: !!pal.dodawanie },
                   { id: 'zapis:pobierz', text: 'Zapisz STEP', icon: 'zapisz', disabled: !parts.length },
                   { id: 'zapis:drive', text: 'STEP na Drive', icon: 'chmura', disabled: !parts.length || !drive.connected }], IN0, IN1);
-    card(376, 236, 'Widok');
-    row(416, 86, [{ id: 'up:Y', text: 'Góra: Y', active: ui.upAxis.value === 'Y' }, { id: 'up:Z', text: 'Góra: Z', active: ui.upAxis.value === 'Z' },
+    const ar = autozapisStan.rekord, pusto = !cadRoot && !zdjecia.length;
+    row(346, 96, [{ id: 'proj:zapisz', text: drive.connected ? 'Zapisz projekt (Drive)' : 'Zapisz projekt', icon: 'zapisz', disabled: pusto, flex: 1.7 },
+                  ar ? { id: 'proj:przywroc', text: 'Przywróć pracę z ' + czasAutozapisu(ar), icon: 'reset', flex: 1.9 }
+                     : { id: 'proj:pobierz', text: 'Pobierz .cadvr', icon: 'plik', disabled: pusto }], IN0, IN1);
+    card(468, 212, 'Widok');
+    row(506, 80, [{ id: 'up:Y', text: 'Góra: Y', active: ui.upAxis.value === 'Y' }, { id: 'up:Z', text: 'Góra: Z', active: ui.upAxis.value === 'Z' },
                   { id: 'placeset:stol', text: 'Na stół', active: placementMode === 'stol' }, { id: 'placeset:life', text: 'Skala 1:1', active: placementMode === 'life' }], IN0, IN1);
-    row(514, 80, [['niska', 'Siatka: niska'], ['srednia', 'średnia'], ['wysoka', 'wysoka']].map(([v, text]) => ({ id: 'qual:' + v, text, active: ui.quality.value === v })), IN0, IN1);
-    card(626, 140, 'Gogle');
-    row(666, 86, [{ id: 'xr:vr', text: 'VR', icon: 'gogle', active: xrMode === 'vr', disabled: !xrSupport.vr },
+    row(596, 72, [['niska', 'Siatka: niska'], ['srednia', 'średnia'], ['wysoka', 'wysoka']].map(([v, text]) => ({ id: 'qual:' + v, text, active: ui.quality.value === v })), IN0, IN1);
+    card(694, 126, 'Gogle');
+    row(732, 78, [{ id: 'xr:vr', text: 'VR', icon: 'gogle', active: xrMode === 'vr', disabled: !xrSupport.vr },
                   { id: 'xr:ar', text: 'AR (passthrough)', icon: 'oko', active: xrMode === 'ar', disabled: !xrSupport.ar, flex: 1.4 },
                   { id: 'xr:exit', text: 'Wyjdź z gogli', icon: 'wyjdz', flex: 1.3 }], IN0, IN1);
-    card(780, 236, 'Chmura i głos');
-    info(818, drive.statusText(), 44, 'left', drive.connected ? '#8be28b' : '#ffd27a');
-    row(866, 80, [{ id: 'cloud:auto', text: 'Zrzuty do chmury: ' + (settings.autoUpload ? 'TAK' : 'NIE'), active: settings.autoUpload },
+    card(834, 186, 'Chmura i głos');
+    info(870, drive.statusText(), 40, 'left', drive.connected ? '#8be28b' : '#ffd27a');
+    row(920, 76, [{ id: 'cloud:auto', text: 'Zrzuty do chmury: ' + (settings.autoUpload ? 'TAK' : 'NIE'), active: settings.autoUpload },
                   { id: 'cloud:pending', text: `Wyślij zaległe (${cloudPendingCount})`, disabled: !cloudPendingCount || !drive.connected }], IN0, IN1);
-    info(956, 'Dyktowanie: ' + voice.statusText(), 44, 'left', '#9aa0a6');
     row(1032, 100, [{ id: 'tryb:szkicownik', text: 'Szkicownik brył  ▸', icon: 'szkicownik' }]);
   } else if (pal.page === 'menu' && pal.menuView === 'drive') {
     if (browser.tryb === 'obraz') info(1000, browser.cel === 'zdjecie' ? 'Wybierz zdjęcie albo szkic (JPG / PNG) — stanie przed Tobą' : 'Wybierz zdjęcie 360° (JPG / PNG, panorama 2:1) — stanie się tłem', 34, 'left', '#ffb15c');
@@ -2552,9 +2673,9 @@ function layoutPalette() {
     }
     listNav(1036, 'listScroll', recentList.length, PAL.LIST_ROWS + 1, [{ id: 'menu:back', text: '◀ Menu', flex: 1.2 }]);
   } else if (pal.page === 'klawiatura' && edit) {
-    info(20, `Komentarz ${edit.note.num}` + (edit.note.part ? ' · ' + edit.note.part.name : ''), 48, 'left', CONFIG.NOTE_COLOR);
+    info(20, edit.note.tytul || `Komentarz ${edit.note.num}` + (edit.note.part ? ' · ' + edit.note.part.name : ''), 48, 'left', CONFIG.NOTE_COLOR);
     B.push({ kind: 'textbox', id: 'noop', text: edit.text, x: P, y: 76, w: W - 2 * P, h: 210 });
-    info(294, edit.voice || 'Pisz promieniem i spustem albo naciśnij „Mów”.', 48, 'left', edit.voice ? '#ffd27a' : '#9aa0a6');
+    info(294, edit.voice || (voice.mode() ? 'Naciśnij „Mów” i powiedz tekst albo pisz promieniem i spustem.' : 'Pisz promieniem i spustem (mówienie: klucz Gemini w Ustawieniach na PC).'), 48, 'left', edit.voice ? '#ffd27a' : '#9aa0a6');
     const sh = (c) => (edit.shift ? c.toUpperCase() : c);
     const keys = (y, chars, extra = []) => row(y, 90, [...chars.split('').map((c) => ({ id: 'kb:' + c, text: sh(c) })), ...extra]);
     keys(350, '1234567890');
@@ -2566,7 +2687,7 @@ function layoutPalette() {
     row(860, 90, [{ id: 'kb:voice', text: voice.active ? 'Stop' : 'Mów', active: voice.active, flex: 1.6 }, { id: 'kb:space', text: 'Spacja', flex: 3.4 },
                   { id: 'kb:enter', text: 'Enter', flex: 1.4 }, ...(sys ? [{ id: 'kb:system', text: 'Klaw. Quest', flex: 2 }] : [])]);
     row(962, 96, [{ id: 'kb:cancel', text: 'Anuluj' }, { id: 'kb:clear', text: 'Wyczyść' },
-                  ...(edit.isNew ? [] : [{ id: 'kb:delete', text: 'Usuń' }]), { id: 'kb:done', text: 'Gotowe', active: true }]);
+                  ...(edit.isNew || edit.note.bezUsuwania ? [] : [{ id: 'kb:delete', text: 'Usuń' }]), { id: 'kb:done', text: 'Gotowe', active: true }]);
   }
   pal.buttons = B;
   return B;
@@ -2773,6 +2894,8 @@ function paletteAction(id) {
     else if (v === 'wiele') { S.wiele = !S.wiele; say(S.wiele ? 'Zaznaczaj wiele: wskazuj kolejne części spustem' : 'Zaznaczanie jednej części'); }
     else if (v === 'grupuj') { grupujZaznaczone(); S.wiele = false; }
     else if (v === 'rozgrupuj') rozgrupujZaznaczone();
+    else if (v === 'nazwa') nazwijGrupe(grupaCzesci(selectedObj && selectedObj.userData.part));
+    else if (v === 'opis') opiszGrupe(grupaCzesci(selectedObj && selectedObj.userData.part));
   }
   else if (k === 'cz') {
     const o = selectedObj;
@@ -2780,6 +2903,7 @@ function paletteAction(id) {
     else if (!o) say('Najpierw wskaż część');
     else if (v === 'hide') { hideObjects([o]); say('Ukryto: ' + o.name + ' (B – cofnij)'); }
     else if (v === 'ghost') toggleGhost(o);
+    else if (v === 'opis') opiszCzesc(o.userData.part);
     else if (v === 'only') treeCommand('only');
     else if (v === 'origcolor') { restoreColors(selectedMeshes); say('Kolor oryginalny'); }
     else if (v.startsWith('color:')) { paintMeshes(selectedMeshes, CONFIG.COLORS[Number(v.split(':')[1])]); say('Zmieniono kolor (B – cofnij)'); }
@@ -2808,6 +2932,11 @@ function paletteAction(id) {
   else if (k === 'tryb') przelaczSzkicownik(v === 'szkicownik');
   else if (k === 'otw') { pal.dodawanie = v === 'dodaj'; say(pal.dodawanie ? 'Pliki z Drive / ostatnie będą DOKŁADANE do złożenia' : 'Plik zastąpi wczytany model'); }
   else if (k === 'zapis') zapiszStep(v === 'drive');
+  else if (k === 'proj') {
+    if (v === 'zapisz') zapiszProjekt(drive.connected ? 'drive' : 'gogle');
+    else if (v === 'pobierz') zapiszProjekt('pc');
+    else if (v === 'przywroc') przywrocAutozapis();
+  }
   else if (k === 'cloud') {
     if (v === 'auto') { settings.autoUpload = !settings.autoUpload; saveSettings(); syncCloudUI(); say('Zrzuty do chmury: ' + (settings.autoUpload ? 'TAK' : 'NIE')); }
     else if (v === 'pending') uploadPendingShots(true);
@@ -2821,7 +2950,7 @@ function paletteAction(id) {
   else if (k === 'drvi') browserOpenItem(Number(v));
   else if (k === 'rec') openRecent(Number(v));
   else if (k === 'kb') {
-    if (v === 'done') closeNoteEditor(true);
+    if (v === 'done') zakonczEdycje();
     else if (v === 'cancel') closeNoteEditor(false);
     else if (v === 'delete') deleteEditedNote();
     else if (v === 'voice') toggleVoice();
@@ -2987,6 +3116,7 @@ function setupControllers() {
     pal.mesh.visible = false;
     zamknijOkno();
     zastosujTlo();
+    autozapis();                                 // wyjście z gogli: kopia pracy (pozycje z goglami, przed powrotem widoku)
     placeModel(placementMode);
     fitDesktopCamera();
     if (pendingXR) {                          // przełączenie VR ↔ AR z menu: od razu nowa sesja
@@ -3646,12 +3776,12 @@ async function captureScreenshot() {
 // Pamięć przeglądarki (IndexedDB): 'zrzuty' i 'modele' (ostatnio otwierane pliki). Gdy niedostępna — tylko do zamknięcia strony.
 const idb = (() => {
   let dbp = null;
-  const mem = { zrzuty: null, modele: null, tla: null };
+  const mem = { zrzuty: null, modele: null, tla: null, autozapis: null };
   let memMode = false;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('cad-vr-viewer', 3);
+    const r = indexedDB.open('cad-vr-viewer', 4);
     r.onupgradeneeded = () => {
-      for (const name of ['zrzuty', 'modele', 'tla']) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id', autoIncrement: true });
+      for (const name of ['zrzuty', 'modele', 'tla', 'autozapis']) if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id', autoIncrement: true });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -3670,7 +3800,7 @@ const idb = (() => {
   const m = (store) => (mem[store] = mem[store] || []);
   return (store) => ({
     async add(rec) { try { rec.id = await run(store, 'readwrite', (s) => s.add(rec)); } catch { rec.id = Date.now() + Math.random(); m(store).push(rec); } return rec.id; },
-    async put(rec) { try { await run(store, 'readwrite', (s) => s.put(rec)); } catch { const a = m(store); const i = a.findIndex((r) => r.id === rec.id); if (i >= 0) a[i] = rec; } },
+    async put(rec) { try { await run(store, 'readwrite', (s) => s.put(rec)); } catch { const a = m(store); const i = a.findIndex((r) => r.id === rec.id); if (i >= 0) a[i] = rec; else a.push(rec); } },
     async list() { try { return await run(store, 'readonly', (s) => s.getAll()); } catch { return m(store).slice(); } },
     async remove(id) { try { await run(store, 'readwrite', (s) => s.delete(id)); } catch { mem[store] = m(store).filter((r) => r.id !== id); } },
     async clear() { try { await run(store, 'readwrite', (s) => s.clear()); } catch { mem[store] = []; } },
@@ -3801,6 +3931,21 @@ const drive = {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parent] }) })).json();
     return c.id;
   },
+  async znajdzPlik(name, parent) {               // plik (nie folder) o tej nazwie w folderze albo null
+    const q = `name='${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and '${parent}' in parents and mimeType!='${FOLDER_MIME}' and trashed=false`;
+    const j = await (await this.req(`${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&supportsAllDrives=true&includeItemsFromAllDrives=true`)).json();
+    return (j.files && j.files[0]) || null;
+  },
+  // nowa treść istniejącego pliku (ta sama nazwa i miejsce; Drive zachowuje poprzednie wersje)
+  async aktualizuj(id, blob, mime) {
+    const r = await this.req(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=resumable&supportsAllDrives=true&fields=id,name`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime }, body: '{}' });
+    const gdzie = r.headers.get('Location');
+    if (!gdzie) throw new Error('Drive nie zwrócił adresu wysyłki');
+    const w = await fetch(gdzie, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob });
+    if (!w.ok) throw new Error('HTTP ' + w.status + ' przy wysyłce');
+    return w.json();
+  },
   async ensurePath(parent, names) { let id = parent; for (const n of names) id = await this.ensureFolder(n, id); return id; },
   // duże pliki (np. STEP modelu): wysyłka wznawialna — Drive w jednym zapytaniu przyjmuje tylko małe pliki
   async uploadDowolny(blob, name, parent, mime) {
@@ -3910,7 +4055,8 @@ async function openFromDrive(it) {
     const buf = await drive.download(it.id);
     // <projekt>/cad/plik.step → folder projektu = <projekt>; inaczej folder, w którym leży plik
     const st = browser.stack, cur = st[st.length - 1];
-    setProjectFolder(cur.name.toLowerCase() === CONFIG.DRIVE_CAD_FOLDER && st.length > 1 ? st.length - 2 : st.length - 1);
+    const podfolder = [CONFIG.DRIVE_CAD_FOLDER, CONFIG.DRIVE_PROJEKT_PATH[0]].includes(cur.name.toLowerCase());   // <projekt>/cad albo <projekt>/vr
+    setProjectFolder(podfolder && st.length > 1 ? st.length - 2 : st.length - 1);
     await loadBuffer(buf, it.name, { source: 'drive', driveId: it.id }, { dodaj: pal.dodawanie });
   } catch (e) {
     setStatus('Błąd pobierania z Google Drive: ' + e.message);
@@ -3987,13 +4133,13 @@ async function rememberFile(blob, name, meta) {
     await modelStore.add({ name, size: blob.size, time: Date.now(), blob, ...meta });
     const all = (await modelStore.list()).sort((a, b) => b.time - a.time);
     for (const r of all.slice(CONFIG.RECENT_MAX)) await modelStore.remove(r.id);
-  } catch { /* brak miejsca w pamięci — trudno, plik i tak się otworzy */ }
-  refreshRecent();
+  } catch (e) { console.warn("Nie zapamiętano w „Ostatnich”:", e); /* brak miejsca w pamięci — trudno, plik i tak się otworzy */ }
+  await refreshRecent();
 }
 
 async function openRecent(i) {
   const r = recentList[i];
-  if (r) await loadBuffer(new Uint8Array(await r.blob.arrayBuffer()), r.name, false, { dodaj: pal.dodawanie });
+  if (r) await loadBuffer(new Uint8Array(await r.blob.arrayBuffer()), r.name, false, { dodaj: pal.dodawanie, driveId: r.driveId });
 }
 
 async function reloadCurrent() {
@@ -4038,18 +4184,18 @@ const voice = {
     const m = this.mode();
     return m === 'gemini' ? `Gemini (${geminiModel()}) — klucz ustawiony` : m === 'web' ? 'Rozpoznawanie mowy przeglądarki' : 'Brak — wpisz klucz Gemini w Ustawieniach na PC';
   },
-  async start(onText, onStatus) {
+  async start(onText, onStatus, onKoniec = () => {}) {
     if (this.active || this.busy) return;
     const m = this.mode();
     this.cancelled = false;
-    if (!m) { onStatus('Brak dyktowania: wpisz klucz Gemini w Ustawieniach (na PC)'); return; }
+    if (!m) { onStatus('Brak dyktowania: wpisz klucz Gemini w Ustawieniach (na PC)'); onKoniec(); return; }
     if (m === 'web') {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SR();
       rec.lang = CONFIG.VOICE_LANG; rec.interimResults = false; rec.maxAlternatives = 1;
       rec.onresult = (e) => { const t = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim(); if (t && !this.cancelled) onText(t); };
       rec.onerror = (e) => onStatus('Błąd rozpoznawania mowy: ' + e.error);
-      rec.onend = () => { this.active = false; this.rec = null; onStatus(''); };
+      rec.onend = () => { this.active = false; this.rec = null; onStatus(''); onKoniec(); };
       this.rec = rec; this.active = true;
       onStatus('Słucham… mów teraz');
       rec.start();
@@ -4057,14 +4203,14 @@ const voice = {
     }
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) { onStatus('Brak dostępu do mikrofonu: ' + e.message); return; }
+    } catch (e) { onStatus('Brak dostępu do mikrofonu: ' + e.message); onKoniec(); return; }
     const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
     const chunks = [];
     this.recorder = new MediaRecorder(this.stream, mime ? { mimeType: mime } : undefined);
     this.recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     this.recorder.onstop = async () => {
       this.stream.getTracks().forEach((t) => t.stop());
-      this.active = false; clearTimeout(this.timer);
+      this.active = false; clearTimeout(this.timer); this.koniecCiszy();
       if (this.cancelled) return;
       this.busy = true;
       onStatus('Rozpoznaję tekst…');
@@ -4074,11 +4220,38 @@ const voice = {
         onStatus(t ? '' : 'Nic nie usłyszałem — spróbuj jeszcze raz');
       } catch (e) { onStatus('Błąd Gemini: ' + e.message); }
       this.busy = false;
+      onKoniec();
     };
     this.recorder.start();
     this.active = true;
-    onStatus(`Słucham… mów, potem naciśnij „Stop” (max ${CONFIG.VOICE_MAX_SECONDS} s)`);
+    onStatus(`Słucham… mów — skończę sam po chwili ciszy (albo „Stop” / „Gotowe”, max ${CONFIG.VOICE_MAX_SECONDS} s)`);
     this.timer = setTimeout(() => this.stop(), CONFIG.VOICE_MAX_SECONDS * 1000);
+    this.sluchajCiszy();
+  },
+  // Koniec nagrania po ciszy: głośność mikrofonu co 0,1 s; gdy już mówiłeś, a potem cisza przez VOICE_CISZA_S → stop
+  sluchajCiszy() {
+    if (!CONFIG.VOICE_CISZA_S) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ac = new AC();
+      const an = this.ac.createAnalyser();
+      an.fftSize = 1024;
+      this.ac.createMediaStreamSource(this.stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let mowil = false, glosno = performance.now();
+      this.ciszaInt = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let s = 0; for (const v of buf) s += v * v;
+        const rms = Math.sqrt(s / buf.length), t = performance.now();
+        this.glosnosc = rms;
+        if (rms > CONFIG.VOICE_PROG_GLOSNOSCI) { mowil = true; glosno = t; }
+        else if (mowil && t - glosno > CONFIG.VOICE_CISZA_S * 1000) this.stop();
+      }, 100);
+    } catch { /* bez wykrywania ciszy — zostaje „Stop” */ }
+  },
+  koniecCiszy() {
+    clearInterval(this.ciszaInt); this.ciszaInt = 0;
+    if (this.ac) { this.ac.close().catch(() => {}); this.ac = null; }
   },
   stop() {
     if (this.rec) this.rec.stop();
@@ -4090,13 +4263,17 @@ const voice = {
 function toggleVoice() {
   if (!edit) return;
   if (voice.active) { voice.stop(); return; }
-  const status = (st) => { if (edit) edit.voice = st; ui.noteStatus.textContent = st; ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; };
+  const status = (st) => { if (edit && !edit.zapiszPoGlosie) edit.voice = st; ui.noteStatus.textContent = st; ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; };
+  const ed = edit;
   voice.start((t) => {
     if (!edit) return;
     const base = edit.text;
     editSetText(base + (base && !/\s$/.test(base) ? ' ' : '') + t);
     edit.note.setText(edit.text);
-  }, status).then(() => { ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; });
+  }, status, () => {                                // nagranie skończone (tekst wpisany albo błąd)
+    ui.noteVoice.textContent = 'Dyktuj';
+    if (edit && edit === ed && edit.zapiszPoGlosie) closeNoteEditor(true);
+  }).then(() => { ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; });
 }
 
 // ============================================================================
@@ -4109,6 +4286,11 @@ function setupUI() {
   ui.fileAdd.addEventListener('change', async () => { const f = [...ui.fileAdd.files]; ui.fileAdd.value = ''; await loadFiles(f, true); });
   ui.btnSaveStep.addEventListener('click', () => zapiszStep(false));
   ui.btnSaveStepDrive.addEventListener('click', () => zapiszStep(true));
+  ui.btnProjZapisz.addEventListener('click', () => zapiszProjekt('pc'));
+  ui.btnProjDrive.addEventListener('click', () => zapiszProjekt('drive'));
+  ui.projFile.addEventListener('change', async () => { const f = ui.projFile.files[0]; ui.projFile.value = ''; if (f) await loadFile(f); });
+  ui.autoPrzywroc.addEventListener('click', () => przywrocAutozapis());
+  ui.autoOdrzuc.addEventListener('click', () => odrzucAutozapis());
   ui.upAxis.value = CONFIG.DEFAULT_UP_AXIS;
   ui.upAxis.addEventListener('change', applyUpAxis);
   ui.vr.addEventListener('click', () => { przygotujDzwiek(); enterXR('vr'); });
@@ -4139,6 +4321,9 @@ function setupUI() {
   ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
+  ui.partOpis.addEventListener('click', () => opiszCzesc(selectedObj && selectedObj.userData.part));
+  ui.grNazwa.addEventListener('click', () => nazwijGrupe(grupaCzesci(selectedObj && (selectedObj.userData.part || selectedObj.userData.stroke))));
+  ui.grOpis.addEventListener('click', () => opiszGrupe(grupaCzesci(selectedObj && (selectedObj.userData.part || selectedObj.userData.stroke))));
   // Montaż
   ui.mtNorma.innerHTML = Object.entries(MONTAZ.NORMY).map(([k, n]) => `<option value="${k}">${n.nazwa} — ${n.opis}</option>`).join('');
   ui.mtD.innerHTML = MONTAZ.ROZMIARY.map((d) => `<option value="${d}">M${d}</option>`).join('');
@@ -4206,7 +4391,7 @@ function setupUI() {
   });
   ui.btnSzk.addEventListener('click', () => przelaczSzkicownik(!szkicownikAktywny()));
   ui.noteText.addEventListener('input', () => { if (edit) { edit.text = ui.noteText.value; edit.note.setText(edit.text); } });
-  ui.noteSave.addEventListener('click', () => closeNoteEditor(true));
+  ui.noteSave.addEventListener('click', () => zakonczEdycje());
   ui.noteCancel.addEventListener('click', () => closeNoteEditor(false));
   ui.noteDelete.addEventListener('click', deleteEditedNote);
   ui.noteVoice.addEventListener('click', toggleVoice);
@@ -4302,7 +4487,7 @@ function setupUI() {
 // ============================================================================
 // OKIENKO PRZY CZĘŚCI (gogle: Wskaż + spust na części) — ukryj, półprzezroczysta, bez przekroju, kolor, grupy
 // ============================================================================
-const OKNO = { W: 1024, H: 600 };
+const OKNO = { W: 1024, H: 700 };
 const okno = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', obj: null };
 
 function setupOkno() {
@@ -4371,8 +4556,11 @@ function layoutOkno() {
                                       : { id: 'grupuj', text: `Grupuj (${czesci.length})`, icon: 'grupuj', disabled: czesci.length < 2 },
                 { id: 'manip', text: 'Do manipulacji', icon: 'dlon', active: czesci.length > 0 && czesci.every((m) => m.userData.part.manipulacja), disabled: !czesci.length, flex: 1.3 },
                 { id: 'wiecej', text: 'Więcej', icon: 'menu' }]);
-  B.push({ kind: 'info', id: 'noop', x: P, y: 492, w: W - 2 * P, h: 80, color: '#9aa0a6', align: 'center',
-           text: S.wiele ? 'Wskazuj kolejne części spustem · Grupuj = jedna grupa' : 'Spust obok modelu – zamknij · B – cofnij' });
+  row(490, 92, [{ id: 'opisCz', text: p && p.opis ? 'Opis części ✓' : 'Opisz część', icon: 'komentarz', active: !!(p && p.opis), disabled: !p },
+                { id: 'grNazwa', text: g ? (maWlasnaNazwe(g) ? 'Nazwa: ' + g.nazwa : 'Nazwij grupę') : 'Nazwa grupy', icon: 'grupuj', active: maWlasnaNazwe(g), disabled: !g, flex: 1.6 },
+                { id: 'grOpis', text: g && g.opis ? 'Opis grupy ✓' : 'Opisz grupę', icon: 'komentarz', active: !!(g && g.opis), disabled: !g }]);
+  B.push({ kind: 'info', id: 'noop', x: P, y: 596, w: W - 2 * P, h: 80, color: '#9aa0a6', align: 'center',
+           text: S.wiele ? 'Wskazuj kolejne części spustem · Grupuj = jedna grupa' : 'Nazwy i opisy idą do pakietu AI · B – cofnij' });
   okno.buttons = B;
   return B;
 }
@@ -4418,6 +4606,9 @@ function oknoAction(v) {
   else if (v === 'wiele') { S.wiele = !S.wiele; say(S.wiele ? 'Zaznaczaj wiele: wskazuj kolejne części spustem' : 'Zaznaczanie jednej części'); }
   else if (v === 'grupuj') { grupujZaznaczone(); S.wiele = false; }
   else if (v === 'rozgrupuj') rozgrupujZaznaczone();
+  else if (v === 'opisCz') opiszCzesc(o.userData.part);
+  else if (v === 'grNazwa') nazwijGrupe(grupaCzesci(o.userData.part));
+  else if (v === 'grOpis') opiszGrupe(grupaCzesci(o.userData.part));
   else if (v === 'wiecej') { if (pal.page !== 'czesc') pal.returnPage = pal.page; pal.page = 'czesc'; S.paletteVisible = true; zamknijOkno(); }
 }
 
@@ -5556,7 +5747,7 @@ function czesciDoPakietu() {
     const kol = [].concat(m.material)[0];
     const g = grupaCzesci(p);
     return { nazwa: p.name, sciezka: (p.path || []).join(' / '), widoczna: isVisibleDeep(m), do_manipulacji: !!p.manipulacja,
-             grupa: g ? g.nazwa : null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
+             grupa: g ? g.nazwa : null, opis: p.opis || null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
              ramka_mm: { min: mm(b.min.multiplyScalar(1000)), max: mm(b.max.multiplyScalar(1000)) },
              przesunieta: !!(m.userData.origMatrix && !m.matrix.equals(m.userData.origMatrix)) };
   });
@@ -5576,9 +5767,26 @@ function pakietJson(pk, zModelem) {
     zdjecia_uzytkownika: pk.zdjecia.map(({ blob, ...z }) => z),
     rzuty_standardowe: pk.widoki.map(({ blob, ...w }) => w),
     czesci: czesciDoPakietu(),
-    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name) })),
+    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, nazwa_od_uzytkownika: maWlasnaNazwe(g), opis: g.opis || null,
+                                     czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name),
+                                     rysunki_3d: strokes.filter((x) => x.grupa === g.id).length, zdjecia: zdjecia.filter((z) => z.grupa === g.id).length,
+                                     kartki_2d: kartki.filter((k) => k.grupa === g.id).length })),
     manekiny: manekiny.map((m) => ({ nazwa: m.nazwa, wzrost_mm: Math.round(m.H * 1000), nogi: m.nogi })),
   };
+}
+
+// Grupy (z nazwą / opisem od użytkownika) i opisane części — żeby AI wiedziało, co jest co
+function opisyElementowAI(js) {
+  const gr = js.grupy.map((g) => {
+    const inne = [g.rysunki_3d ? `${g.rysunki_3d} rys. 3D` : '', g.zdjecia ? `${g.zdjecia} zdj.` : '', g.kartki_2d ? `${g.kartki_2d} szkic. 2D` : ''].filter(Boolean).join(', ');
+    return `- **${g.nazwa}**${g.nazwa_od_uzytkownika ? '' : ' (nazwa automatyczna)'}${g.opis ? ' — ' + g.opis.replace(/\s*\n\s*/g, ' ') : ''}\n` +
+           `  części (${g.czesci.length}): ${g.czesci.length ? g.czesci.map((c) => '`' + c + '`').join(', ') : '—'}${inne ? `; oraz ${inne}` : ''}`;
+  });
+  const cz = js.czesci.filter((c) => c.opis).map((c) => `- \`${c.nazwa}\`${c.grupa ? ` (grupa „${c.grupa}”)` : ''} — ${c.opis.replace(/\s*\n\s*/g, ' ')}`);
+  if (!gr.length && !cz.length) return '';
+  return `\n## Grupy i opisy elementów (od użytkownika)\n` +
+    (gr.length ? `Grupa = elementy, które użytkownik traktuje jako jedną całość (ruszają się razem). W odpowiedzi możesz używać nazwy grupy zamiast nazw części.\n${gr.join('\n')}\n` : '') +
+    (cz.length ? `${gr.length ? '\n' : ''}Opisane części:\n${cz.join('\n')}\n` : '');
 }
 
 function czytajMnieAI(pk, js) {
@@ -5591,7 +5799,7 @@ Jednostki: milimetry. Układ współrzędnych ${js.model.uklad_wspolrzednych}.
 
 ## Opis od użytkownika
 ${pk.komentarz || '(brak opisu)'}
-
+${opisyElementowAI(js)}
 ## Zawartość
 - \`pakiet.json\` — wszystkie dane liczbowe: położenie i kierunek kamery każdego zdjęcia, lista części z ramkami (min/max w mm), grupy, części przesunięte przez użytkownika.
 - Zdjęcia użytkownika (zrobione w goglach / na PC):
@@ -5706,8 +5914,8 @@ function akcjaPakietu(v) {
   else if (v === 'widoki') rzutyStandardowe();
   else if (v === 'usunOst') { const z = pk.zdjecia.pop(); if (z) say('Usunięto z pakietu: ' + z.plik); }
   else if (v === 'opis') {                         // edytor komentarza (klawiatura w goglach, klawiatura Quest, dyktowanie)
-    const opis = { num: 'pakietu AI', part: null, text: pk.komentarz, setText(t) { this.text = t; if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } };
-    openNoteEditor(opis, false);
+    edytujTekst({ tytul: 'Opis pakietu AI', tekst: pk.komentarz, podpowiedz: 'Co pokazujesz, czego oczekujesz od AI…',
+                  ustaw: (t) => { if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } });
   }
   else if (v === 'opisCzysc') { pk.komentarz = ''; say('Opis wyczyszczony'); }
   else if (v === 'model') pakiet.opcje.model = !pakiet.opcje.model;
@@ -6229,9 +6437,17 @@ async function przelaczSzkicownik(wlacz) {
       releaseAll();
       for (const c of controllers) { endHold(c); toolEnd(c); }
       setSelected(null); showPicked(null);
+      if (szkZapis) {                            // bryły z otwartego projektu: odtwarzane przy pierwszym wejściu
+        say('Odtwarzam bryły Szkicownika z projektu…');
+        const z = szkZapis;
+        const ile = await szkicownik.wczytajZapis(z);
+        if (szkZapis === z) szkZapis = null;
+        say(`Szkicownik: odtworzono ${ile} brył z projektu`);
+      }
       await szkicownik.wejdz();
     } else if (szkicownik) {
       szkicownik.wyjdz();
+      licznikZmian++;                            // bryły mogły się zmienić — autozapis
       if (renderer.xr.isPresenting) S.paletteVisible = true;
     }
   } catch (e) {
@@ -6240,6 +6456,534 @@ async function przelaczSzkicownik(wlacz) {
   }
   ui.btnSzk.textContent = szkicownikAktywny() ? 'Wróć do podglądu' : 'Szkicownik brył';
   ui.btnSzk.classList.toggle('primary', szkicownikAktywny());
+}
+
+// ============================================================================
+// PROJEKT (.cadvr) — cała praca w jednym pliku, do otwarcia i dalszej pracy w tym programie.
+// Plik = ZIP: projekt.json (stan: części, kopie, kolory, ukrycia, grupy, przekrój, rysunki, miary, komentarze,
+// kartki, zdjęcia, manekiny, widok) + pliki/ (oryginalne STEP/STL/GLB) + geometrie/ (siatki belek, Montażu,
+// brył Szkicownika) + obrazy/ (zdjęcia) + szkicownik/bryly.json (bryły Szkicownika do dalszej edycji).
+// Części z plików są wiązane z zapisem po numerze w pliku (p.nr), kopie — po numerze części źródłowej.
+// ============================================================================
+const m4 = (a) => new THREE.Matrix4().fromArray(a);
+const elementy = (o) => { o.updateMatrix(); return Array.from(o.matrix.elements); };
+const bezpiecznaNazwa = (n) => String(n || 'projekt').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim().slice(0, 80) || 'projekt';
+const sciezkaObiektu = (o) => { const n = []; for (let x = o; x && x !== cadRoot; x = x.parent) n.unshift(x.name); return n; };
+
+function nazwaProjektu() {
+  const wpisana = ui.projNazwa && ui.projNazwa.value.trim();
+  return bezpiecznaNazwa(wpisana || (projektPlik && projektPlik.nazwa.replace(/\.[^.]+$/, '')) || modelName);
+}
+
+// macierz części bez przesunięcia „rozstrzelenia” (zapis = model złożony)
+function macierzZapisu(m) {
+  const M = m.matrix.clone(), off = m.userData.rozOff;
+  if (!off || !cadRoot) return M;
+  cadRoot.updateMatrixWorld(true);
+  const P = cadRoot.matrixWorld.clone().invert().multiply(m.parent.matrixWorld).invert();   // model → rodzic części
+  const d = off.clone().applyMatrix4(P).sub(new THREE.Vector3().applyMatrix4(P));
+  M.elements[12] -= d.x; M.elements[13] -= d.y; M.elements[14] -= d.z;
+  return M;
+}
+
+// siatka (belka, Montaż, bryła Szkicownika) → plik binarny: pozycje, normalne, indeksy
+function geometriaDoBin(g) {
+  const f32 = (a) => (a instanceof Float32Array ? a : Float32Array.from(a));
+  const pos = f32(g.attributes.position.array);
+  const nrm = g.attributes.normal ? f32(g.attributes.normal.array) : null;
+  let idx = g.index ? g.index.array : null;
+  if (idx && !(idx instanceof Uint32Array) && !(idx instanceof Uint16Array)) idx = Uint32Array.from(idx);
+  return { meta: { n: pos.length, nn: nrm ? nrm.length : 0, ni: idx ? idx.length : 0, i32: idx instanceof Uint32Array,
+                   grupy: g.groups.map((x) => [x.start, x.count, x.materialIndex || 0]) },
+           blob: new Blob([pos, ...(nrm ? [nrm] : []), ...(idx ? [idx] : [])]) };
+}
+
+async function geometriaZBin(meta, blob) {
+  const buf = await blob.arrayBuffer();
+  let o = 0;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, o, meta.n), 3)); o += meta.n * 4;
+  if (meta.nn) { g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(buf, o, meta.nn), 3)); o += meta.nn * 4; }
+  if (meta.ni) g.setIndex(new THREE.BufferAttribute(meta.i32 ? new Uint32Array(buf, o, meta.ni) : new Uint16Array(buf, o, meta.ni), 1));
+  if (!meta.nn) g.computeVertexNormals();
+  for (const [s, c, mi] of meta.grupy || []) g.addGroup(s, c, mi);
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  if (g.computeBoundsTree) g.computeBoundsTree();
+  return g;
+}
+
+async function obrazTekstury(tex) {               // zdjęcie w przestrzeni → plik (raz na teksturę)
+  if (tex.userData.blob) return tex.userData.blob;
+  const c = tex.image;
+  let b = await new Promise((ok) => c.toBlob(ok, 'image/webp', 0.9));
+  if (!b || b.type !== 'image/webp') b = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+  tex.userData.blob = b;
+  return b;
+}
+
+// Cały stan pracy → { json, zal: [{ sciezka, blob }] } (to samo dla pliku .cadvr i autozapisu)
+async function stanProjektu() {
+  const zal = [];
+  const dodaj = (sciezka, blob) => { zal.push({ sciezka, blob }); return sciezka; };
+  const j = { format: 'cadvr', wersja: CONFIG.PROJEKT_WERSJA, program: 'CAD VR Viewer v0.5', nazwa: nazwaProjektu(),
+              zapisano: new Date().toISOString(), model: !!cadRoot, folderDrive: settings.project || null };
+  j.pliki = pliki.map((f) => ({ id: f.id, nazwa: f.nazwa, format: f.format, sciezka: dodaj(`pliki/${f.id}_${bezpiecznaNazwa(f.nazwa)}`, f.blob) }));
+  // części: z pliku (numer w pliku), kopie (numer części źródłowej), reszta = własna siatka
+  const indeks = new Map(parts.map((p, i) => [p, i])), geoNr = new Map();
+  j.geometrie = [];
+  j.czesci = parts.map((p) => {
+    const m = p.mesh, ms = mats(m);
+    const e = { nazwa: p.name, sciezka: p.path, m: Array.from(macierzZapisu(m).elements),
+                o: m.userData.origMatrix ? Array.from(m.userData.origMatrix.elements) : null, widoczna: m.visible,
+                kolory: ms.map((x) => x.color.toArray()), orig: ms.map((x) => (x.userData.origColor || x.color).toArray()),
+                pol: !!m.userData.ghost, bp: !!p.bezPrzekroju, man: !!p.manipulacja, grupa: p.grupa || null, kopia: !!p.kopia, opis: p.opis || '',
+                zr: p.zr ? JSON.parse(JSON.stringify(p.zr)) : null };
+    const zrodlo = m.userData.kopiaZ && m.userData.kopiaZ.userData.part;
+    if (p.kopia && zrodlo && indeks.has(zrodlo)) e.kopiaZ = indeks.get(zrodlo);
+    else if (p.zr && p.zr.typ === 'plik' && !p.kopia && p.nr !== undefined) e.nr = p.nr;
+    else {
+      let gi = geoNr.get(m.geometry);
+      if (gi === undefined) {
+        gi = j.geometrie.length; geoNr.set(m.geometry, gi);
+        const { meta, blob } = geometriaDoBin(m.geometry);
+        j.geometrie.push({ ...meta, sciezka: dodaj(`geometrie/g${gi}.bin`, blob) });
+      }
+      e.geo = gi;
+    }
+    return e;
+  });
+  j.ukryteGrupy = treeRows.filter((r) => !r.isPart && !r.obj.visible).map((r) => sciezkaObiektu(r.obj));
+  j.grupy = { lista: grupyCzesci.map((g) => ({ ...g })), licznik: licznikGrupCzesci };
+  if (annoRoot) {
+    j.rysunki = strokes.map((s) => ({ kolor: s.color, pkt: s.points.flatMap((v) => v.toArray()), r: [...s.radii], m: elementy(s.root),
+                                      widoczny: s.root.visible, grupa: s.grupa || null }));
+    j.miary = measures.map((x) => ({ a: x.a.toArray(), b: x.b.toArray() }));
+    j.komentarze = { lista: notes.map((n) => n.toJSON()), licznik: noteCounter };
+    j.kartki = kartki.map((k) => ({ nazwa: k.nazwa, rozmiar: k.rozmiar, tlo: k.tloWidoczne, kratka: k.kratka, m: elementy(k.root),
+                                    widoczna: k.root.visible, grupa: k.grupa || null, aktywna: k.aktywna,
+                                    warstwy: k.warstwy.map((w) => ({ nazwa: w.nazwa, rysik: w.rysik, kolor: w.kolor, widoczna: w.widoczna, kreski: w.kreski })) }));
+  }
+  const obrazy = new Map();
+  j.zdjecia = [];
+  for (const z of zdjecia) {
+    let sc = obrazy.get(z.tex);
+    if (!sc) {
+      const b = await obrazTekstury(z.tex);
+      sc = dodaj(`obrazy/z${obrazy.size + 1}.${b.type === 'image/webp' ? 'webp' : 'png'}`, b);
+      obrazy.set(z.tex, sc);
+    }
+    j.zdjecia.push({ nazwa: z.nazwa, obraz: sc, szer: z.szer, wys: z.wys, m: elementy(z.root), widoczne: z.root.visible, stan: z.stan(), grupa: z.grupa || null });
+  }
+  j.manekiny = manekiny.map((m) => ({ ...(wciel && wciel.m === m ? wciel.stan0 : m.stan()), centyl: m.centyl, pozycje: m.pozycje || [] }));
+  const pv = wciel ? wciel.pivot0 : { p: pivot.position, q: pivot.quaternion, s: pivot.scale };
+  j.widok = { gora: ui.upAxis.value, umieszczenie: placementMode, xr: renderer.xr.isPresenting,
+              pivot: { p: pv.p.toArray(), q: pv.q.toArray(), s: pv.s.toArray() }, offset: offsetGroup.position.toArray(),
+              kamera: renderer.xr.isPresenting ? null : { p: camera.position.toArray(), t: controls.target.toArray() },
+              przekroj: { on: section.on, n: section.local.normal.toArray(), c: section.local.constant, os: section.axis },
+              rozstrzel: rozstrzel.f, holo: !!holo.wl };
+  // Szkicownik: stan brył (albo nieotwierany jeszcze stan z wczytanego projektu)
+  const szk = (szkicownik && szkicownik.zapisStanu()) || szkZapis;
+  if (szk) {
+    const { bryly, powiazania, ...reszta } = szk;
+    j.szkicownik = { ...reszta, powiazania: powiazania.filter(([, p]) => indeks.has(p)).map(([id, p]) => [id, indeks.get(p)]),
+                     bryly: dodaj('szkicownik/bryly.json', new Blob([JSON.stringify(bryly)], { type: 'application/json' })) };
+  }
+  return { json: j, zal };
+}
+
+function ustawStanCzesci(p, e) {
+  const m = p.mesh;
+  m4(e.m).decompose(m.position, m.quaternion, m.scale);
+  m.updateMatrix();
+  if (e.o) m.userData.origMatrix = m4(e.o);
+  if (e.zr && !(p.zr && p.zr.typ === 'plik' && !p.kopia)) p.zr = e.zr;
+  ustawCzesc(p, { nazwa: e.nazwa, widoczna: e.widoczna !== false });
+  mats(m).forEach((mt, k) => {
+    if (e.kolory && e.kolory[k]) mt.color.fromArray(e.kolory[k]);
+    if (e.orig && e.orig[k]) mt.userData.origColor = new THREE.Color().fromArray(e.orig[k]);
+  });
+  if (!!m.userData.ghost !== !!e.pol) setGhost(m, !!e.pol);
+  if (!!p.bezPrzekroju !== !!e.bp) ustawBezPrzekroju([m], !!e.bp, true);
+  p.manipulacja = !!e.man;
+  p.grupa = e.grupa || null;
+  p.opis = e.opis || '';
+  if (e.kopia) p.kopia = true;
+}
+
+// Usuwa wszystko (model, adnotacje, zdjęcia, manekiny, Szkicownik) przed otwarciem projektu
+function zamknijWszystko() {
+  if (szkicownik) { szkicownik.zniszcz(); szkicownik = null; }
+  szkZapis = null;
+  clearModel();
+  zdjecia.forEach((z) => z.dispose()); zdjecia = []; zdjeciePC = null;
+  manekiny.forEach((m) => m.root.removeFromParent()); manekiny = []; wybranyManekin = null;
+  pliki = [];
+  if (ui.zdjBox) ui.zdjBox.style.display = 'none';
+}
+
+// zrodlo: { json, plik: async (sciezka) → Blob } — z pliku ZIP albo z autozapisu
+async function wczytajProjekt({ json: j, plik }, nazwa, naKoniec = null) {
+  if (!j || j.format !== 'cadvr') { say('To nie jest plik projektu CAD VR Viewer'); return false; }
+  if (wciel) { say('Najpierw wyjdź z manekina (przycisk Y)'); return false; }
+  if (wczytywanieProjektu) { say('Poczekaj — projekt się wczytuje'); return false; }
+  wczytywanieProjektu = true;
+  const t0 = performance.now();
+  try {
+    if (szkicownikAktywny()) await przelaczSzkicownik(false);
+    releaseAll();
+    if (j.wersja > CONFIG.PROJEKT_WERSJA) say('Projekt z nowszej wersji programu — część rzeczy może się nie wczytać');
+    zamknijWszystko();
+    const w = j.widok || {};
+    ui.upAxis.value = w.gora === 'Z' ? 'Z' : 'Y';
+    setStatus(`Otwieranie projektu „${nazwa}”…`);
+    say(`Otwieranie projektu „${nazwa}”…`);
+    if (renderer.xr.isPresenting) pal.msg = `Otwieranie projektu „${nazwa}”…`;
+    // 1. oryginalne pliki CAD (te same identyfikatory, co przy zapisie)
+    for (const [i, f] of (j.pliki || []).entries()) {
+      const b = await plik(f.sciezka);
+      if (!b) throw new Error(`brak pliku „${f.nazwa}” w projekcie`);
+      const ok = await loadBuffer(new Uint8Array(await b.arrayBuffer()), f.nazwa, false, { dodaj: i > 0, idPliku: f.id });
+      if (!ok) throw new Error(`nie udało się wczytać „${f.nazwa}” z projektu`);
+      const nr = parseInt(String(f.id).replace(/\D/g, ''), 10);
+      if (nr > licznikPlikow) licznikPlikow = nr;
+    }
+    if (!cadRoot && j.model) zapewnijCadRoot();
+    // 2. części: z plików po numerze, potem bryły / belki / Montaż (własne siatki) i kopie
+    const czesci = j.czesci || [], wynik = czesci.map(() => null);
+    const oryg = new Map();
+    for (const p of parts) if (p.zr && p.zr.typ === 'plik' && !p.kopia) oryg.set(p.zr.plik + ':' + p.nr, p);
+    czesci.forEach((e, i) => { if (e.nr !== undefined && e.zr) wynik[i] = oryg.get(e.zr.plik + ':' + e.nr) || null; });
+    const geos = new Map();
+    const geometria = async (gi) => {
+      if (!geos.has(gi)) { const g = j.geometrie[gi]; geos.set(gi, await geometriaZBin(g, await plik(g.sciezka))); }
+      return geos.get(gi);
+    };
+    for (let postep = true; postep;) {
+      postep = false;
+      for (let i = 0; i < czesci.length; i++) {
+        const e = czesci[i];
+        if (wynik[i] || e.nr !== undefined) continue;
+        if (e.kopiaZ !== undefined) {
+          const src = wynik[e.kopiaZ];
+          if (!src) continue;
+          wynik[i] = utworzKopie(src.mesh).userData.part;
+        } else if (e.geo !== undefined && cadRoot) {
+          const n = (e.kolory || []).length;
+          wynik[i] = dodajCzescSzkicu({ nazwa: e.nazwa, kolor: '#888888', kolory: n > 1 ? e.kolory.map(() => '#888888') : null, geometria: await geometria(e.geo),
+                                        macierz: m4(e.m), widoczna: e.widoczna !== false, zr: e.zr, galaz: e.sciezka && e.sciezka.length > 1 ? e.sciezka[0] : undefined });
+        } else continue;
+        postep = true;
+      }
+    }
+    czesci.forEach((e, i) => { if (wynik[i]) ustawStanCzesci(wynik[i], e); });
+    const brak = wynik.filter((p) => !p).length;
+    const ukryte = new Set((j.ukryteGrupy || []).map((s) => JSON.stringify(s)));
+    for (const r of treeRows) if (!r.isPart && ukryte.has(JSON.stringify(sciezkaObiektu(r.obj)))) setRowVisible(r, false);
+    grupyCzesci = ((j.grupy && j.grupy.lista) || []).map((g) => ({ ...g }));
+    licznikGrupCzesci = Math.max((j.grupy && j.grupy.licznik) || 0, grupyCzesci.length);
+    // 3. widok (przed adnotacjami — ich wielkość zależy od skali modelu)
+    if (w.umieszczenie) placementMode = w.umieszczenie;
+    if (w.offset) offsetGroup.position.fromArray(w.offset);
+    if (w.pivot && !!w.xr === renderer.xr.isPresenting) {
+      pivot.position.fromArray(w.pivot.p); pivot.quaternion.fromArray(w.pivot.q); pivot.scale.fromArray(w.pivot.s);
+    } else if (cadRoot) placeModel(placementMode);
+    pivot.updateMatrixWorld(true);
+    if (!renderer.xr.isPresenting && cadRoot) {
+      fitDesktopCamera();
+      if (w.kamera && !w.xr) { camera.position.fromArray(w.kamera.p); controls.target.fromArray(w.kamera.t); controls.update(); }
+    }
+    if (w.przekroj && cadRoot) {
+      section.local.normal.fromArray(w.przekroj.n); section.local.constant = w.przekroj.c; section.axis = w.przekroj.os || 'X';
+      setSectionOn(!!w.przekroj.on);
+    }
+    // 4. rysunki, miary, komentarze, kartki (układ modelu)
+    if (annoRoot) {
+      annoRoot.updateMatrixWorld(true);
+      for (const r of j.rysunki || []) {
+        const s = new Stroke(r.kolor);
+        for (let k = 0; k < r.r.length; k++) s.addPoint(new THREE.Vector3(r.pkt[3 * k], r.pkt[3 * k + 1], r.pkt[3 * k + 2]), r.r[k]);
+        if (!s.finish()) { s.dispose(); continue; }
+        m4(r.m).decompose(s.root.position, s.root.quaternion, s.root.scale);
+        s.root.visible = r.widoczny !== false; s.grupa = r.grupa || null;
+        strokes.push(s);
+      }
+      for (const x of j.miary || []) {
+        const mm = new Measure(new THREE.Vector3().fromArray(x.a));
+        mm.setB(new THREE.Vector3().fromArray(x.b));
+        measures.push(mm);
+      }
+      for (const x of (j.komentarze && j.komentarze.lista) || []) {
+        const n = new Note(new THREE.Vector3().fromArray(x.punkt), new THREE.Vector3().fromArray(x.plytka), x.czesc || null);
+        n.num = x.nr; n.created = x.czas || Date.now();
+        n.setText(x.tekst || '');
+        notes.push(n);
+      }
+      noteCounter = Math.max((j.komentarze && j.komentarze.licznik) || 0, 0, ...notes.map((n) => n.num));
+      for (const x of j.kartki || []) {
+        const k = new Kartka({ rozmiar: x.rozmiar, nazwa: x.nazwa });
+        const wx = x.warstwy || [];
+        while (k.warstwy.length > Math.max(1, wx.length)) {
+          const ww = k.warstwy.pop();
+          ww.mesh.removeFromParent(); ww.tex.dispose(); ww.mesh.geometry.dispose(); ww.mesh.material.dispose();
+        }
+        wx.forEach((d, i) => {
+          const ww = k.warstwy[i] || k.dodajWarstwe({ nazwa: d.nazwa, rysik: d.rysik, kolor: d.kolor });
+          if (!ww) return;
+          ww.nazwa = d.nazwa || ww.nazwa; ww.rysik = d.rysik || ww.rysik; ww.kolor = d.kolor || ww.kolor; ww.kreski = d.kreski || [];
+          k.ustawWidocznosc(i, d.widoczna !== false);
+          k.przerysuj(ww);
+        });
+        k.aktywna = clamp(x.aktywna || 0, 0, k.warstwy.length - 1);
+        if (x.tlo === false) k.ustawTlo(false);
+        if (x.kratka === false) k.ustawKratke(false);
+        m4(x.m).decompose(k.root.position, k.root.quaternion, k.root.scale);
+        k.root.visible = x.widoczna !== false; k.grupa = x.grupa || null;
+        k.rodzic = annoRoot; annoRoot.add(k.root);
+        kartki.push(k);
+      }
+    }
+    // 5. zdjęcia w przestrzeni (wspólna tekstura dla kopii)
+    const tekstury = new Map();
+    for (const x of j.zdjecia || []) {
+      let t = tekstury.get(x.obraz);
+      if (!t) {
+        const b = await plik(x.obraz);
+        t = await obrazDoTekstury(b);
+        t.tex.userData.blob = b;
+        tekstury.set(x.obraz, t);
+      }
+      const z = new Zdjecie(t.tex, x.nazwa, x.szer, x.szer / x.wys);
+      if (t.uzyta) z.wspolnaTekstura = true;
+      t.uzyta = true;
+      m4(x.m).decompose(z.root.position, z.root.quaternion, z.root.scale);
+      z.root.visible = x.widoczne !== false;
+      z.ustaw(x.stan || {});
+      z.grupa = x.grupa || null;
+      zdjecia.push(z);
+    }
+    licznikZdjec = zdjecia.length;
+    // 6. manekiny
+    for (const x of j.manekiny || []) {
+      const m = new Manekin({ wzrost: x.wzrost, nazwa: x.nazwa });
+      m.centyl = x.centyl; m.rodzic = manekinRoot; m.pozycje = x.pozycje || [];
+      manekinRoot.add(m.root);
+      m.ustawStan(x);
+      manekiny.push(m);
+    }
+    wybranyManekin = manekiny[manekiny.length - 1] || null;
+    odswiezManekinyPC();
+    // 7. rozstrzelenie, hologram, Szkicownik (bryły odtwarzane przy wejściu w Szkicownik)
+    if (w.rozstrzel) ustawRozstrzelenie(w.rozstrzel);
+    if (!!w.holo !== !!holo.wl) ustawHologram(!!w.holo);
+    if (j.szkicownik) {
+      const bryly = JSON.parse(await (await plik(j.szkicownik.bryly)).text());
+      szkZapis = { ...j.szkicownik, bryly, powiazania: (j.szkicownik.powiazania || []).map(([id, i]) => [id, wynik[i]]).filter(([, p]) => p) };
+    }
+    if (j.folderDrive && j.folderDrive.id && !settings.project) { settings.project = j.folderDrive; saveSettings(); syncCloudUI(); }
+    undoStack = [];
+    sprzatnijGrupyCzesci();
+    syncGhostButtons();
+    syncSectionUI();
+    visibleCache = null;
+    if (cadRoot) odswiezRozmiar();
+    modelName = nazwa.replace(/\.[^.]+$/, '');
+    if (loadInfo) loadInfo.name = nazwa;
+    if (ui.projNazwa) ui.projNazwa.value = modelName;
+    document.title = nazwa + ' — CAD VR Viewer';
+    if (naKoniec) await naKoniec();   // np. wpis w „Ostatnich” — przed napisem „Projekt …” (= gotowe)
+    const opis = [`${parts.length} części`, strokes.length ? `${strokes.length} rys.` : '', notes.length ? `${notes.length} kom.` : '',
+                  kartki.length ? `${kartki.length} kart.` : '', zdjecia.length ? `${zdjecia.length} zdj.` : '', manekiny.length ? `${manekiny.length} manek.` : '',
+                  szkZapis ? `${szkZapis.bryly.length} brył Szkicownika` : ''].filter(Boolean).join(', ');
+    setStatus(`Projekt „${nazwa}” (${((performance.now() - t0) / 1000).toFixed(1)} s)\n${opis}` + (brak ? `\nNie odtworzono ${brak} części (brak w pliku źródłowym)` : ''));
+    say(`Otwarto projekt „${modelName}”: ${opis}`);
+    if (renderer.xr.isPresenting) { pal.msg = ''; if (pal.page === 'menu') pal.page = 'narzedzia'; }
+    zmianyZapisane = licznikZmian; autozapisStan.ostatni = licznikZmian;
+    return true;
+  } catch (e) {
+    console.error(e);
+    setStatus('Błąd otwierania projektu: ' + e.message);
+    say('Błąd otwierania projektu: ' + e.message);
+    if (renderer.xr.isPresenting) pal.msg = '';
+    return false;
+  } finally {
+    wczytywanieProjektu = false;
+    setButtons(true);
+  }
+}
+
+// ZIP (bez kompresji jak nasz zapis; spakowany „deflate” też się czyta) → Map(ścieżka → Blob)
+async function czytajZip(blob) {
+  const n = blob.size, ogon = new DataView(await blob.slice(Math.max(0, n - 65557)).arrayBuffer());
+  let e = -1;
+  for (let i = ogon.byteLength - 22; i >= 0; i--) if (ogon.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('uszkodzony plik projektu (to nie jest ZIP)');
+  const ile = ogon.getUint16(e + 10, true), rozm = ogon.getUint32(e + 12, true), start = ogon.getUint32(e + 16, true);
+  const kat = new DataView(await blob.slice(start, start + rozm).arrayBuffer());
+  const dec = new TextDecoder(), out = new Map();
+  let o = 0;
+  for (let k = 0; k < ile; k++) {
+    if (kat.getUint32(o, true) !== 0x02014b50) throw new Error('uszkodzony spis plików w projekcie');
+    const metoda = kat.getUint16(o + 10, true), csize = kat.getUint32(o + 20, true), nl = kat.getUint16(o + 28, true),
+          el = kat.getUint16(o + 30, true), cl = kat.getUint16(o + 32, true), lok = kat.getUint32(o + 42, true);
+    const nazwa = dec.decode(new Uint8Array(kat.buffer, kat.byteOffset + o + 46, nl));
+    o += 46 + nl + el + cl;
+    const h = new DataView(await blob.slice(lok, lok + 30).arrayBuffer());
+    const od = lok + 30 + h.getUint16(26, true) + h.getUint16(28, true);
+    const dane = blob.slice(od, od + csize);
+    if (metoda === 0) out.set(nazwa, dane);
+    else if (metoda === 8) out.set(nazwa, await new Response(dane.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob());
+    else throw new Error('nieobsługiwana kompresja w pliku projektu');
+  }
+  return out;
+}
+
+// plik .cadvr (dysk, Drive, ostatnie) → projekt
+async function otworzProjekt(buffer, name, meta, opcje = {}) {
+  try {
+    const blob = new Blob([buffer], { type: 'application/zip' });
+    const zip = await czytajZip(blob);
+    const pj = zip.get('projekt.json');
+    if (!pj) throw new Error('to nie jest plik projektu (brak projekt.json)');
+    const json = JSON.parse(await pj.text());
+    return await wczytajProjekt({ json, plik: async (s) => zip.get(s) || null }, name, async () => {
+      lastFile = { blob, name };
+      projektPlik = { nazwa: name, driveId: (meta && meta.driveId) || opcje.driveId || null };
+      if (meta !== false) await rememberFile(blob, name, meta || { source: 'dysk' });
+    });
+  } catch (e) {
+    console.error(e);
+    setStatus('Błąd otwierania projektu: ' + e.message);
+    say('Błąd otwierania projektu: ' + e.message);
+    return false;
+  }
+}
+
+// Zapis: 'pc' = pobranie pliku, 'drive' = folder projektu/vr na Google Drive, 'gogle' = tylko pamięć (Menu → Ostatnie)
+let zapisProjektuTrwa = false;
+async function zapiszProjekt(cel) {
+  if (szkicownikAktywny()) { say('Wyjdź ze Szkicownika („Wróć do podglądu”) — potem zapisz projekt'); return null; }
+  if (!cadRoot && !zdjecia.length) { say('Nic do zapisania — otwórz model albo coś narysuj'); return null; }
+  if (zapisProjektuTrwa || wczytywanieProjektu) { say('Poczekaj — zapis albo odczyt projektu trwa'); return null; }
+  if (cel === 'drive' && !drive.connected) { say('Google Drive niepołączony — zapisuję tylko w pamięci (Menu → Ostatnie)'); cel = 'gogle'; }
+  zapisProjektuTrwa = true;
+  try {
+    say('Zapis projektu…');
+    if (edit) closeNoteEditor(true);
+    const zmiany = licznikZmian;
+    const { json, zal } = await stanProjektu();
+    const zip = await zrobZip([{ sciezka: 'projekt.json', blob: new Blob([JSON.stringify(json)], { type: 'application/json' }) }, ...zal]);
+    const nazwa = json.nazwa + '.' + CONFIG.PROJEKT_EXT;
+    let gdzie = '', driveId = null;
+    if (cel === 'drive') {
+      say(`Wysyłanie „${nazwa}” na Google Drive (${fmtMB(zip.size)})…`);
+      const base = settings.project ? settings.project.id : await drive.ensureFolder(CONFIG.DRIVE_DEFAULT_FOLDER, 'root');
+      const folder = await drive.ensurePath(base, CONFIG.DRIVE_PROJEKT_PATH);
+      const jest = await drive.znajdzPlik(nazwa, folder);
+      const r = jest ? await drive.aktualizuj(jest.id, zip, 'application/zip') : await drive.uploadDowolny(zip, nazwa, folder, 'application/zip');
+      driveId = (r && r.id) || (jest && jest.id) || null;
+      gdzie = `Google Drive: ${settings.project ? settings.project.path : 'Mój dysk/' + CONFIG.DRIVE_DEFAULT_FOLDER}/${CONFIG.DRIVE_PROJEKT_PATH.join('/')}` +
+              (jest ? ' (nadpisany — poprzednie wersje są w historii pliku na Drive)' : '');
+    } else if (cel === 'pc') {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(zip); a.download = nazwa;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      gdzie = 'pobrany na komputer';
+    } else gdzie = 'pamięć gogli (Menu → Ostatnie)';
+    await rememberFile(zip, nazwa, driveId ? { source: 'drive', driveId } : { source: 'dysk' });
+    lastFile = { blob: zip, name: nazwa };
+    projektPlik = { nazwa, driveId };
+    zmianyZapisane = zmiany;
+    await oznaczAutozapisJakoZapisany();
+    setStatus(`Zapisano projekt „${nazwa}” (${fmtMB(zip.size)})\n${gdzie}`);
+    say(`Zapisano projekt „${json.nazwa}” — ${gdzie}`);
+    return zip;
+  } catch (e) {
+    console.error(e);
+    setStatus('Błąd zapisu projektu: ' + e.message);
+    say('Błąd zapisu projektu: ' + e.message);
+    return null;
+  } finally {
+    zapisProjektuTrwa = false;
+  }
+}
+
+// ----------------------------------------------------------------------------
+// AUTOZAPIS: kopia pracy w pamięci przeglądarki (co AUTOZAPIS_CO_S, przy wyjściu z gogli i zamykaniu karty),
+// tylko gdy coś się zmieniło od zapisu. Przy następnym uruchomieniu: „Przywrócić ostatnią pracę?”
+// ----------------------------------------------------------------------------
+const autozapisStan = { ostatni: 0, t: 0, trwa: false, ile: 0, rekord: null };
+const autoStore = idb('autozapis');
+
+function moznaAutozapis() {
+  return !wczytywanieProjektu && !zapisProjektuTrwa && !autozapisStan.trwa && !szkicownikAktywny() && !twoHand && !edit &&
+         !controllers.some((c) => c.userData.held || c.userData.stroke || c.userData.measure || c.userData.noteDrag || (c.userData.wcHeld));
+}
+
+async function autozapis() {
+  if (licznikZmian === autozapisStan.ostatni || licznikZmian === zmianyZapisane) return false;
+  if (!moznaAutozapis() || (!cadRoot && !zdjecia.length)) return false;
+  autozapisStan.trwa = true;
+  const zmiany = licznikZmian;
+  try {
+    const { json, zal } = await stanProjektu();
+    await autoStore.put({ id: 1, nazwa: json.nazwa, czas: Date.now(), json, zal, projektPlik, zapisane: false });
+    autozapisStan.ostatni = zmiany; autozapisStan.t = performance.now(); autozapisStan.ile++;
+    return true;
+  } catch (e) {
+    console.log('Autozapis nieudany:', e);
+    return false;
+  } finally {
+    autozapisStan.trwa = false;
+  }
+}
+
+async function oznaczAutozapisJakoZapisany() {
+  try { const r = (await autoStore.list()).find((x) => x.id === 1); if (r && !r.zapisane) { r.zapisane = true; await autoStore.put(r); } } catch { /* brak pamięci */ }
+  autozapisStan.rekord = null; syncAutozapisUI();
+}
+
+async function sprawdzAutozapis() {
+  try {
+    const r = (await autoStore.list()).find((x) => x.id === 1);
+    autozapisStan.rekord = r && !r.zapisane && r.json ? r : null;
+  } catch { autozapisStan.rekord = null; }
+  syncAutozapisUI();
+}
+
+const czasAutozapisu = (r) => { const d = new Date(r.czas), p2 = (n) => String(n).padStart(2, '0'); return `${p2(d.getDate())}.${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+
+async function przywrocAutozapis() {
+  const r = autozapisStan.rekord;
+  if (!r) return false;
+  const mapa = new Map(r.zal.map((z) => [z.sciezka, z.blob]));
+  const ok = await wczytajProjekt({ json: r.json, plik: async (s) => mapa.get(s) || null }, r.nazwa + '.' + CONFIG.PROJEKT_EXT);
+  if (!ok) return false;
+  projektPlik = r.projektPlik || null;
+  zmianyZapisane = -1;                            // przywrócona praca nie jest jeszcze w żadnym pliku
+  autozapisStan.rekord = null;
+  syncAutozapisUI();
+  say(`Przywrócono pracę z ${czasAutozapisu(r)} — zapisz ją jako projekt (Menu → Zapisz projekt)`);
+  return true;
+}
+
+async function odrzucAutozapis() {
+  await oznaczAutozapisJakoZapisany();
+  say('Pominięto kopię zapasową');
+}
+
+function syncAutozapisUI() {
+  if (!ui.autoBox) return;
+  const r = autozapisStan.rekord;
+  ui.autoBox.style.display = r ? 'block' : 'none';
+  if (r) ui.autoText.textContent = `Znaleziono niezapisaną pracę: „${r.nazwa}” z ${czasAutozapisu(r)}. Przywrócić?`;
+}
+
+function startAutozapisu() {
+  setInterval(() => { if (performance.now() - autozapisStan.t > CONFIG.AUTOZAPIS_CO_S * 1000) autozapis(); }, CONFIG.AUTOZAPIS_SPRAWDZ_CO_S * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autozapis(); });
+  window.addEventListener('pagehide', () => { autozapis(); });
+  sprawdzAutozapis();
 }
 
 function exposeDebug() {                      // do testów automatycznych i diagnostyki
@@ -6256,8 +7000,12 @@ function exposeDebug() {                      // do testów automatycznych i dia
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
-    requestScreenshot, shotStore, modelStore, undo, paletteAction, layoutPalette, refreshPaletteTexture, editKey, openNoteEditor, closeNoteEditor, createNote,
+    requestScreenshot, shotStore, modelStore, undo, paletteAction, nazwijGrupe, opiszGrupe, opiszCzesc, edytujTekst, zakonczEdycje, voice, grupujElementy, grupaCzesci, maWlasnaNazwe, oknoAction, layoutOkno, showPicked, layoutPalette, refreshPaletteTexture, editKey, openNoteEditor, closeNoteEditor, createNote,
     setSectionAxis, setSectionOn, sectionOffset, uploadPendingShots, saveSettings, syncCloudUI, browserList,
+    zapiszProjekt, stanProjektu, otworzProjekt, czytajZip, autozapis, autozapisStan, sprawdzAutozapis, przywrocAutozapis, odrzucAutozapis, autoStore,
+    get projektPlik() { return projektPlik; }, get szkZapis() { return szkZapis; }, get licznikZmian() { return licznikZmian; }, get zmianyZapisane() { return zmianyZapisane; },
+    paintMeshes, setGhost, wstawMontaz, get lastFile() { return lastFile; }, get rozstrzelF() { return rozstrzel.f; },
+    Stroke, Measure, Kartka, get annoRoot() { return annoRoot; }, get placementMode() { return placementMode; },
   };
 }
 

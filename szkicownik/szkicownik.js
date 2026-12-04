@@ -317,6 +317,71 @@ export class Szkicownik {
     if (nowyModel) a.applyUpAxis(); else a.poSynchronizacji();
   }
 
+  // ==========================================================================
+  // ZAPIS / ODCZYT W PLIKU PROJEKTU (.cadvr)
+  // Stan brył (z zapisem BREP — szybkie odtworzenie), przejęte pliki (same identyfikatory: bajty są w projekcie
+  // jako pliki podglądu) i powiązania bryła → część podglądu (obiekty części; numery liczy podgląd).
+  // ==========================================================================
+  zapisStanu() {
+    if (!this.projekt || (!this.projekt.bryly.length && !this.powiazania.size)) return null;
+    const m = this.projekt.migawka();
+    return {
+      wersja: 1, licznik: this.projekt.licznik,
+      bryly: m.bryly.map(({ indeksCzesci, ...b }) => JSON.parse(JSON.stringify(b))),
+      grupy: m.grupy, licznikGrup: m.licznikGrup,
+      pliki: Object.entries(this.projekt.pliki).map(([id, f]) => ({ id, nazwa: f.nazwa, format: f.format })),
+      oryginal: this.projekt.oryginal ? this.projekt.oryginal.nazwa : null,
+      powiazania: [...this.powiazania].filter(([, p]) => this.api.parts.includes(p)),
+    };
+  }
+
+  // z: wynik zapisStanu() (powiązania z obiektami części już odtworzonego podglądu)
+  async wczytajZapis(z) {
+    await this.uruchomSilnik();
+    if (this.stanSilnika !== 'gotowy') throw new Error('geometria niedostępna');
+    const a = this.api;
+    for (const id of [...this.wezly.keys()]) this.usunWezel(id);
+    const pr = this.projekt;
+    pr.pliki = {};
+    for (const f of z.pliki || []) {
+      const pf = (a.pliki || []).find((x) => x.id === f.id);
+      if (!pf) continue;
+      pr.pliki[f.id] = { nazwa: f.nazwa, format: f.format, bajty: new Uint8Array(await pf.blob.arrayBuffer()) };
+    }
+    pr.oryginal = z.oryginal ? { nazwa: z.oryginal, bajty: null, czesci: [] } : null;
+    pr.licznik = Math.max(pr.licznik, z.licznik || 0);
+    pr.bryly = (z.bryly || []).map((b) => ({ ...b }));
+    pr.grupy = (z.grupy || []).map((g) => ({ ...g }));
+    pr.licznikGrup = z.licznikGrup || 0;
+    this.powiazania = new Map((z.powiazania || []).filter(([, p]) => a.parts.includes(p)));
+    // części oryginału powiązane z podglądem: bryły w wątku (bez siatek), widok = geometria podglądu
+    const zPodgladu = pr.bryly.filter((b) => b.def.typ === 'oryginal' && this.powiazania.has(b.id));
+    zPodgladu.forEach((b) => { b.indeksCzesci = a.parts.indexOf(this.powiazania.get(b.id)); });
+    await this.silnik.wykonaj('odtworz', {
+      bryly: zPodgladu.map((b) => ({ id: b.id, def: b.def, lok: b.lok, brep: b.brep || null })),
+      pliki: Object.entries(pr.pliki).map(([id, f]) => ({ id, format: f.format, bajty: f.bajty.slice() })),
+    });
+    for (const b of pr.bryly) {
+      if (zPodgladu.includes(b)) { this.utworzWezel(b, {}); continue; }
+      const w = await this.silnik.wykonaj('odtworzJedna', { id: b.id, def: b.def, lok: b.lok, brep: b.brep || null });
+      this.utworzWezel(b, { siatka: w.siatka });
+    }
+    this.historia = [];
+    this.zazn = [];
+    return pr.bryly.length;
+  }
+
+  // Zamknięcie przy otwieraniu innego projektu: wątek geometrii i obiekty sceny
+  zniszcz() {
+    this.wyjdz();
+    for (const id of [...this.wezly.keys()]) this.usunWezel(id);
+    this.root.removeFromParent();
+    this.pivotWlasny.removeFromParent();
+    this.etykieta.sprite.removeFromParent();
+    this.znaczniki.forEach((z) => z.removeFromParent());
+    if (this.silnik) this.silnik.zakoncz();
+  }
+
   async uruchomSilnik() {
     if (!this.silnik) {
       this.silnik = new SilnikGeometrii({ przyRestarcie: (m) => this.powiedz(m + ' — odtwarzam bryły…'),
