@@ -4047,8 +4047,8 @@ async function rememberFile(blob, name, meta) {
     await modelStore.add({ name, size: blob.size, time: Date.now(), blob, ...meta });
     const all = (await modelStore.list()).sort((a, b) => b.time - a.time);
     for (const r of all.slice(CONFIG.RECENT_MAX)) await modelStore.remove(r.id);
-  } catch { /* brak miejsca w pamięci — trudno, plik i tak się otworzy */ }
-  refreshRecent();
+  } catch (e) { console.warn("Nie zapamiętano w „Ostatnich”:", e); /* brak miejsca w pamięci — trudno, plik i tak się otworzy */ }
+  await refreshRecent();
 }
 
 async function openRecent(i) {
@@ -6478,7 +6478,7 @@ function zamknijWszystko() {
 }
 
 // zrodlo: { json, plik: async (sciezka) → Blob } — z pliku ZIP albo z autozapisu
-async function wczytajProjekt({ json: j, plik }, nazwa) {
+async function wczytajProjekt({ json: j, plik }, nazwa, naKoniec = null) {
   if (!j || j.format !== 'cadvr') { say('To nie jest plik projektu CAD VR Viewer'); return false; }
   if (wciel) { say('Najpierw wyjdź z manekina (przycisk Y)'); return false; }
   if (wczytywanieProjektu) { say('Poczekaj — projekt się wczytuje'); return false; }
@@ -6646,6 +6646,7 @@ async function wczytajProjekt({ json: j, plik }, nazwa) {
     if (loadInfo) loadInfo.name = nazwa;
     if (ui.projNazwa) ui.projNazwa.value = modelName;
     document.title = nazwa + ' — CAD VR Viewer';
+    if (naKoniec) await naKoniec();   // np. wpis w „Ostatnich” — przed napisem „Projekt …” (= gotowe)
     const opis = [`${parts.length} części`, strokes.length ? `${strokes.length} rys.` : '', notes.length ? `${notes.length} kom.` : '',
                   kartki.length ? `${kartki.length} kart.` : '', zdjecia.length ? `${zdjecia.length} zdj.` : '', manekiny.length ? `${manekiny.length} manek.` : '',
                   szkZapis ? `${szkZapis.bryly.length} brył Szkicownika` : ''].filter(Boolean).join(', ');
@@ -6700,12 +6701,11 @@ async function otworzProjekt(buffer, name, meta, opcje = {}) {
     const pj = zip.get('projekt.json');
     if (!pj) throw new Error('to nie jest plik projektu (brak projekt.json)');
     const json = JSON.parse(await pj.text());
-    const ok = await wczytajProjekt({ json, plik: async (s) => zip.get(s) || null }, name);
-    if (!ok) return false;
-    lastFile = { blob, name };
-    projektPlik = { nazwa: name, driveId: (meta && meta.driveId) || opcje.driveId || null };
-    if (meta !== false) rememberFile(blob, name, meta || { source: 'dysk' });
-    return true;
+    return await wczytajProjekt({ json, plik: async (s) => zip.get(s) || null }, name, async () => {
+      lastFile = { blob, name };
+      projektPlik = { nazwa: name, driveId: (meta && meta.driveId) || opcje.driveId || null };
+      if (meta !== false) await rememberFile(blob, name, meta || { source: 'dysk' });
+    });
   } catch (e) {
     console.error(e);
     setStatus('Błąd otwierania projektu: ' + e.message);
