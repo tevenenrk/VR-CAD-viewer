@@ -124,6 +124,13 @@ i kierunkiem kamery, nazwą części na środku kadru i listą części w kadrze
 i opcjonalnie `model/` (plik STEP / STL / GLB). „Pobierz ZIP” — to samo jako jeden plik, bez internetu. **Nic nie idzie do AI samo** —
 folder (albo ZIP) przesyłasz sam do wybranej AI (Claude, Gemini…), np. przeciągając pliki do okna czatu.
 
+**Nazwy i opisy grup / części (dla AI):** zgrupuj elementy (Grupuj), potem Wskaż + spust na części z grupy → w okienku
+**„Nazwij grupę”**, **„Opisz grupę”**, **„Opisz część”** (to samo na stronie „Więcej” i na PC w panelu wskazanej części).
+W goglach edytor **od razu słucha** — mówisz, np. „Chwytak lewy”, potem „Gotowe” (zatrzyma nagranie, rozpozna tekst i sam zapisze).
+Można też pisać na klawiaturze. Nazwa grupy pojawia się w drzewie (⟨Chwytak lewy⟩), w STEP (podzłożenie) i w pakiecie dla AI;
+opisy trafiają tylko do pakietu (`pakiet.json` i sekcja „Grupy i opisy elementów” w `CZYTAJ_MNIE_AI.md`) i do projektu .cadvr.
+Dzięki temu AI wie, co jest co, bez opisywania każdej części osobno. Kopia grupy dostaje nazwę „… (kopia)”. B cofa zmianę.
+
 **Montaż (śruby i narzędzia w prawdziwym rozmiarze):** zakładka **Montaż** (gogle) albo sekcja „Montaż” (PC). Wybierasz rodzaj:
 **śruby** — norma (DIN 933 łeb sześciokątny, DIN 912 łeb walcowy z gniazdem, DIN 7984 łeb niski z gniazdem, DIN 7991 łeb stożkowy),
 gwint M3–M14, długość 10–80 mm; **klucze imbusowe** DIN 911 (2–12), **klucze płasko-oczkowe** (5,5–22), **wkrętaki** płaskie i krzyżowe PH0–PH3,
@@ -198,8 +205,12 @@ Strona działa bez serwera, więc Google wymaga własnego „identyfikatora apli
 
 ## Dyktowanie głosem
 
-Przeglądarka Quest nie ma wbudowanego rozpoznawania mowy, dlatego dyktowanie używa **Gemini** (Google AI) z Twoim kluczem:
-1. https://aistudio.google.com → „Get API key” → utwórz klucz.
+Działa wszędzie, gdzie wpisujesz tekst: komentarze, nazwy i opisy grup, opisy części, opis pakietu AI.
+W goglach edytor zaczyna słuchać od razu po otwarciu (`CONFIG.DYKTUJ_OD_RAZU_GOGLE`) i kończy sam po ok. 2,5 s ciszy
+(`VOICE_CISZA_S`, próg głośności `VOICE_PROG_GLOSNOSCI`); „Gotowe” w trakcie mówienia = zakończ, rozpoznaj i zapisz. Na PC — przycisk „Dyktuj”.
+
+Przeglądarka Quest nie ma wbudowanego rozpoznawania mowy, dlatego dyktowanie używa **Gemini** (Google AI) z Twoim kluczem (darmowy limit wystarcza do dyktowania):
+1. https://aistudio.google.com → „Get API key” → utwórz klucz. Najprościej zrobić to **w przeglądarce gogli** (zaloguj się na Google, skopiuj klucz).
 2. Panel → „Ustawienia” → „Klucz Gemini API” → wklej → „Zapisz” → „Sprawdź mikrofon” (przeglądarka zapyta o zgodę — zezwól).
 Klucz zostaje tylko w tej przeglądarce (ustawienia są osobne na PC i na Quest), nie trafia do repozytorium. Nagranie (max 30 s) jest wysyłane do Gemini, wraca sam tekst. Model ustawiasz w „Ustawieniach” (domyślnie `gemini-flash-latest`). Bez klucza działa rozpoznawanie mowy przeglądarki, jeśli przeglądarka je ma (Chrome na PC tak, Quest raczej nie).
 
@@ -212,7 +223,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze), podłoga z przyklejaniem; pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): nazwy i opisy grup oraz opisy części dla pakietu AI, dyktowanie od razu w goglach (koniec po ciszy); projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze), podłoga z przyklejaniem; pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -320,7 +331,7 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (238 sprawdzeń, w tym projekt .cadvr, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż z podłogą, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (243 sprawdzenia, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż z podłogą, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

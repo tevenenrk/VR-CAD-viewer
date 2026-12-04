@@ -1015,14 +1015,15 @@ def test_xr(browser):
              const hit = T.ctrl('right').userData.noteHit && T.ctrl('right').userData.noteHit.note.num;
              await T.click('right', 'trigger');
              const editing = V.edit && !V.edit.isNew && V.edit.note === nt;
-             await T.palClick('kb:voice');
+             for (let k = 0; k < 60 && !V.voice.active; k++) await new Promise(r => setTimeout(r, 50));
+             const sam = V.voice.active;                       // w goglach słucha od razu (CONFIG.DYKTUJ_OD_RAZU_GOGLE)
              await new Promise(r => setTimeout(r, 1200));
              await T.palClick('kb:voice');
              for (let k = 0; k < 200 && !(V.edit && V.edit.text.includes('luz')); k++) await new Promise(r => setTimeout(r, 50));
              await T.palClick('kb:done');
-             return { hit, editing, text: nt.text };""")
+             return { hit, editing, sam, text: nt.text };""")
     check("klik promieniem w płytkę = edycja komentarza", r["hit"] == 1 and r["editing"], str(r))
-    check("„Mów” w goglach dopisuje podyktowany tekst", r["text"] == "test Ą " + GEMINI_TEXT, r["text"])
+    check("w goglach edytor słucha od razu, „Stop” dopisuje podyktowany tekst", r["sam"] and r["text"] == "test Ą " + GEMINI_TEXT, str(r))
 
     # --- Przekrój: „nóż” w ręce (przyciąga do osi X), przyciski osi ---
     r = E("""await T.palClick('tool:przekroj');
@@ -1693,6 +1694,32 @@ def test_pakiet(browser):
     page.click("#pkWidoki")
     page.wait_for_function("window.__viewer.pakiet.aktywny.widoki.length === 7", timeout=60000)
     page.fill("#pkOpis", "Siłownik ma wysunąć wspornik o 50 mm.")
+    # nazwy i opisy grup / części (PC: przyciski w panelu części, pole tekstowe edytora)
+    E0 = lambda js_: page.evaluate(f"(async () => {{ const V = window.__viewer; {js_} }})()")
+    E0("V.grupujElementy([V.parts[0].mesh, V.parts[1].mesh]); V.selectObject(V.parts[0].mesh, true); V.showPicked(V.parts[0].mesh);")
+    domyslna = E0("return V.grupaCzesci(V.parts[0]).nazwa;")
+    page.click("#grNazwa")
+    tytul = page.evaluate("document.getElementById('noteTitle').textContent")
+    page.fill("#noteText", "Chwytak lewy"); page.click("#noteSave")
+    page.click("#grOpis"); page.fill("#noteText", "Szczęki chwytaka, zamykane siłownikiem."); page.click("#noteSave")
+    E0("V.selectObject(V.parts[2].mesh, true); V.showPicked(V.parts[2].mesh);")
+    page.click("#partOpis"); page.fill("#noteText", "Płyta bazowa, stal S235."); page.click("#noteSave")
+    r = E0("""const g = V.grupaCzesci(V.parts[0]);
+             return { nazwa: g.nazwa, opis: g.opis, wlasna: V.maWlasnaNazwe(g), opisCz: V.parts[2].opis, edit: !!V.edit,
+                      drzewo: V.treeRows.filter((x) => x.el && x.el.textContent.includes('⟨Chwytak lewy⟩')).length,
+                      btn: document.getElementById('grNazwa').disabled };""")
+    check("PC: „Nazwij grupę” / „Opisz grupę” / „Opisz część” — edytor, nazwa w drzewie",
+          domyslna == "Grupa 1" and tytul.startswith("Nazwa grupy") and r["nazwa"] == "Chwytak lewy" and r["wlasna"] and r["opis"].startswith("Szczęki")
+          and r["opisCz"] == "Płyta bazowa, stal S235." and not r["edit"] and r["drzewo"] == 2, f"{domyslna} | {tytul} | {r}")
+    r = E0("""V.undo(); const a = V.parts[2].opis; V.undo(); const b = V.grupaCzesci(V.parts[0]).opis;
+             V.opiszGrupe(V.grupaCzesci(V.parts[0])); V.editSetText(b || 'Szczęki chwytaka, zamykane siłownikiem.'); V.closeNoteEditor(true);
+             V.opiszCzesc(V.parts[2]); V.editSetText('Płyta bazowa, stal S235.'); V.closeNoteEditor(true);
+             V.copyParts([V.parts[0].mesh, V.parts[1].mesh]);
+             const k = V.parts[V.parts.length - 1], gk = V.grupaCzesci(k);
+             const nk = gk && gk.nazwa; V.undo();
+             return { a, b, nk, n: V.parts.length };""")
+    check("B cofa opis; kopia grupy dostaje nazwę „… (kopia)”",
+          r["a"] == "" and r["b"] == "" and r["nk"] == "Chwytak lewy (kopia)" and r["n"] == 4, str(r))
     zwykle = page.evaluate("window.__viewer.shotCount !== undefined ? window.__viewer.shotCount : document.getElementById('shotCount').textContent")
     with page.expect_download(timeout=60000) as d:
         page.click("#pkZip")
@@ -1714,6 +1741,12 @@ def test_pakiet(browser):
           and len(js["czesci"]) == 4 and all(len(c["ramka_mm"]["min"]) == 3 for c in js["czesci"]) and js["opis_od_uzytkownika"].startswith("Siłownik")
           and all(w["mm_na_piksel"] > 0 for w in js["rzuty_standardowe"]) and "Scenariusz ruchu" in md and "Siłownik" in md,
           json.dumps({k: js[k] for k in ("opis_od_uzytkownika",)}, ensure_ascii=False) + str(zdj.get("kamera")))
+    gr = js["grupy"][0] if js["grupy"] else {}
+    czo = [c for c in js["czesci"] if c.get("opis")]
+    check("pakiet: nazwa i opis grupy, opis części (pakiet.json + CZYTAJ_MNIE_AI.md)",
+          gr.get("nazwa") == "Chwytak lewy" and gr.get("nazwa_od_uzytkownika") and gr.get("opis", "").startswith("Szczęki") and len(gr.get("czesci", [])) == 2
+          and len(czo) == 1 and czo[0]["opis"] == "Płyta bazowa, stal S235." and "## Grupy i opisy elementów" in md and "**Chwytak lewy** — Szczęki" in md
+          and "Płyta bazowa, stal S235." in md, json.dumps(gr, ensure_ascii=False) + " | " + md[md.find("## Grupy"):][:300])
     # rzut z przodu: model w kadrze (białe tło, ale nie sam biały obraz)
     import io
     try:
@@ -1749,6 +1782,33 @@ def test_pakiet(browser):
                       nazwa: V.pakiet.aktywny.nazwa, kam: V.pakiet.aktywny.zdjecia[0].kamera };""")
     png = E("await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
     (OUT / "panel_pakiet.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    # gogle: strona części → „Opisz grupę”: dyktowanie startuje samo, „Gotowe” w trakcie nagrania = zatrzymaj, rozpoznaj, zapisz
+    r2 = E("""V.settings.geminiKey = 'AIza-test';
+              V.selectObject(V.parts[1].mesh, true); V.pal.page = 'czesc'; await T.frames(3);
+              const btn = V.layoutPalette().find((b) => b.id === 'grp:nazwa');
+              const png = (await T.frames(2), V.pal.canvas.toDataURL('image/png'));
+              await T.palClick('grp:opis'); await T.frames(2);
+              const strona = V.pal.page, tytul = V.edit && V.edit.note.tytul;
+              for (let k = 0; k < 60 && !V.voice.active; k++) await new Promise((r) => setTimeout(r, 50));
+              const sluchal = V.voice.active;
+              await new Promise((r) => setTimeout(r, 1200));
+              await T.palClick('kb:done');
+              const czeka = !!V.edit;
+              for (let k = 0; k < 200 && V.edit; k++) await new Promise((r) => setTimeout(r, 50));
+              const g = V.grupaCzesci(V.parts[1]);
+              V.oknoAction('zamknij'); V.selectObject(V.parts[0].mesh, true); V.otworzOkno(V.parts[0].mesh, V.parts[0].mesh.getWorldPosition(new THREE.Vector3()));
+              const ok = V.layoutOkno().filter((b) => ['okno:opisCz', 'okno:grNazwa', 'okno:grOpis'].includes(b.id)).map((b) => b.text + (b.disabled ? '-' : '+'));
+              V.okno.sig = ''; V.odswiezOkno(); const pngOkno = V.okno.canvas.toDataURL('image/png');
+              V.oknoAction('opisCz'); const t2 = V.edit && V.edit.note.tytul;
+              V.closeNoteEditor(false); V.voice.cancel(); V.pal.page = 'pakiet'; await T.frames(2);
+              return { btn: btn && btn.text, strona, tytul, sluchal, czeka, opis: g.opis, edit: !!V.edit, ok, t2, png, pngOkno, strona2: V.pal.page };""")
+    (OUT / "panel_opisy.png").write_bytes(base64.b64decode(r2.pop("png").split(",")[1]))
+    (OUT / "okno_opisy.png").write_bytes(base64.b64decode(r2.pop("pngOkno").split(",")[1]))
+    check("gogle: strona części → „Opisz grupę”: słucha od razu, „Gotowe” kończy nagranie i zapisuje podyktowany opis",
+          r2["btn"] == "Nazwa: Chwytak lewy" and r2["strona"] == "klawiatura" and r2["tytul"].startswith("Opis grupy „Chwytak lewy”") and r2["sluchal"]
+          and r2["opis"].endswith(GEMINI_TEXT) and not r2["edit"], str(r2))
+    check("gogle: okienko przy części — przyciski Opisz część / Nazwa grupy / Opisz grupę",
+          r2["ok"] == ["Opisz część+", "Nazwa: Chwytak lewy+", "Opis grupy ✓+"] and (r2["t2"] or "").startswith("Opis części"), str(r2["ok"]) + " " + str(r2["t2"]))
     check("gogle: zakładka Pakiet AI → Zacznij; A = zdjęcie do pakietu (z kamerą); rzuty (7); opis klawiaturą / głosem",
           r["h"] == "pk:start" and r["hud"] and r["zdj"] == 1 and r["rzuty"] == 7 and r["strona"] == "klawiatura" and r["opis"] == "Pokaż ruch siłownika."
           and r["kam"] and r["kam"]["rzut"] == "perspektywiczny", str({k: r[k] for k in r if k != "kam"}))
@@ -2487,7 +2547,8 @@ STAN_JS = """(() => {
                                  g: p.grupa || null, kopia: !!p.kopia, typ: p.zr && p.zr.typ, man: !!p.manipulacja, sciezka: p.path.join('/'),
                                  tri: p.mesh.geometry.index ? p.mesh.geometry.index.count : 0 })),
     drzewo: V.treeRows.map((r) => r.name + (r.obj.visible ? '' : ' [ukryte]')),
-    grupy: V.grupyCzesci.map((g) => g.id + ':' + g.nazwa),
+    grupy: V.grupyCzesci.map((g) => g.id + ':' + g.nazwa + ':' + (g.opis || '')),
+    opisy: V.parts.map((p) => p.opis || ''),
     rys: V.strokes.map((s) => [s.points.length, r5(s.radii[1]), s.color, s.grupa, mt(s.root).join()]),
     miary: V.measures.map((m) => m.text),
     kom: V.notes.map((n) => [n.num, n.text, n.part && n.part.name]),
@@ -2528,6 +2589,7 @@ def test_projekt(browser):
          V.ustawBezPrzekroju([P[0].mesh], true);
          const [k] = V.copyParts([P[1].mesh]); k.position.y += 0.1; k.updateMatrix();
          V.selectObject(P[0].mesh); V.S.wiele = true; V.selectObject(P[4].mesh); V.grupujZaznaczone(); V.S.wiele = false;
+         { const g = V.grupaCzesci(P[0]); g.nazwa = 'Zespół napędu'; g.opis = 'Silnik z przekładnią'; P[1].opis = 'Wspornik spawany'; }
          V.montazStan.kat = 'sruby'; V.montazStan.norma = 'DIN912'; V.montazStan.d = 8; V.montazStan.L = 40; V.wstawMontaz();
          V.montazStan.kat = 'klucze'; V.wstawMontaz();
          const s = new V.Stroke('#0a84ff');
@@ -2729,6 +2791,7 @@ try:
                 t(browser)
             except Exception as e:
                 check(f"{t.__name__} przerwany", False, str(e).splitlines()[0][:300])
+                import traceback; traceback.print_exc()
         browser.close()
 finally:
     server.terminate()

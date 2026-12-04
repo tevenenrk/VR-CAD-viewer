@@ -126,6 +126,11 @@
       <button id="partUngroup">Rozgrupuj</button>
       <button id="partManip" title="Jako manekin (wcielenie) tę część chwytasz dłonią albo gripem">Do manipulacji</button>
     </div>
+    <div class="row" title="Nazwy i opisy trafiają do pakietu dla AI (pakiet.json, CZYTAJ_MNIE_AI.md) i do projektu .cadvr">
+      <button id="partOpis">Opisz część</button>
+      <button id="grNazwa">Nazwij grupę</button>
+      <button id="grOpis">Opisz grupę</button>
+    </div>
   </div>
   <div id="zdjBox">
     <div id="zdjText" style="margin-bottom:6px"></div>
@@ -386,6 +391,10 @@ const CONFIG = {
   GEMINI_MODEL: 'gemini-flash-latest',   // można zmienić w Ustawieniach
   GEMINI_URL: 'https://generativelanguage.googleapis.com/v1beta/models/',
   VOICE_MAX_SECONDS: 30,       // nagranie kończy się samo po tym czasie
+  VOICE_CISZA_S: 2.5,          // …albo po tylu sekundach ciszy, gdy już coś powiedziałeś (0 = tylko przycisk „Stop”)
+  VOICE_PROG_GLOSNOSCI: 0.015, // głośność (0–1), powyżej której mikrofon uznaje, że mówisz
+  DYKTUJ_OD_RAZU_GOGLE: true,  // w goglach edytor tekstu (komentarz, nazwa/opis grupy, opis części) od razu zaczyna słuchać
+  DYKTUJ_OD_RAZU_PC: false,    // na PC — od razu słucha (true) czy czeka na „Dyktuj” (false)
 
   // Chmura: Google Drive
   GOOGLE_CLIENT_ID: '585137806413-e3vdbbdjisgejsf10amuakf89bhbrtii.apps.googleusercontent.com',  // Client ID Roberta (publiczny, to nie hasło); panel „Ustawienia” może go nadpisać
@@ -466,7 +475,7 @@ THREE.Mesh.prototype.raycast = acceleratedRaycast;     // szybkie wskazywanie na
 const $ = (id) => document.getElementById(id);
 const ui = {};
 for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot', 'btnNote', 'status', 'msg', 'picked', 'pickedText',
-  'partColor', 'partColorReset', 'partHide', 'partGhost', 'partGroup', 'partUngroup', 'tree', 'drop', 'shotCount', 'shots', 'shotsDownload', 'shotsClear', 'treeAll', 'treeOnly', 'treeHide',
+  'partColor', 'partColorReset', 'partHide', 'partGhost', 'partGroup', 'partUngroup', 'partOpis', 'grNazwa', 'grOpis', 'tree', 'drop', 'shotCount', 'shots', 'shotsDownload', 'shotsClear', 'treeAll', 'treeOnly', 'treeHide',
   'noteBox', 'noteTitle', 'noteText', 'noteVoice', 'noteSave', 'noteDelete', 'noteCancel', 'noteStatus',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
@@ -1000,7 +1009,7 @@ function clearModel() {
   label.sprite.visible = false;
   kartki.forEach((k) => k.dispose()); kartki = []; edycjaKartki = null;
   strokes = []; measures = []; notes = []; undoStack = []; visibleCache = null;
-  grupyCzesci = []; S.wiele = false;
+  grupyCzesci = []; grupyRozwiazane.clear(); S.wiele = false;
   rozstrzel.f = 0; syncRozstrzelUI();
   zamknijOkno();
   holo.materialy.clear();
@@ -1071,6 +1080,7 @@ function hideObjects(objs) {
 // (w STEP jako podzłożenie). Wskazanie części z grupy zaznacza całą grupę; Rozgrupuj ją rozbija.
 // ----------------------------------------------------------------------------
 let grupyCzesci = [], licznikGrupCzesci = 0;
+const grupyRozwiazane = new Map();                // id → grupa (nazwa, opis) — żeby B po „Rozgrupuj” przywróciło też nazwę
 const grupaCzesci = (p) => (p && p.grupa ? grupyCzesci.find((g) => g.id === p.grupa) || null : null);
 // element, który może być w grupie: część (mesh.userData.part) albo rysunek (stroke.root.userData.stroke)
 const obiektGrupy = (mesh) => (mesh ? mesh.userData.part || mesh.userData.stroke || mesh.userData.zdjecie || mesh.userData.kartka || null : null);
@@ -1089,7 +1099,7 @@ function rozszerzOGrupy(meshes) {             // chwyt części z grupy = cała 
 function sprzatnijGrupyCzesci() {
   for (const g of [...grupyCzesci]) {
     const cz = [...parts.filter((q) => q.grupa === g.id), ...strokes.filter((x) => x.grupa === g.id), ...zdjecia.filter((z) => z.grupa === g.id), ...kartki.filter((k) => k.grupa === g.id)];
-    if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); }
+    if (cz.length < 2) { cz.forEach((q) => { q.grupa = null; }); grupyCzesci = grupyCzesci.filter((x) => x !== g); grupyRozwiazane.set(g.id, g); }
   }
   odswiezGrupyWDrzewie();
 }
@@ -1105,15 +1115,50 @@ const opisElementow = (lista) => {
   const nc = lista.filter((o) => !(o instanceof Stroke)).length, nr = lista.length - nc;
   return [nc ? `${nc} części` : '', nr ? `${nr} rys.` : ''].filter(Boolean).join(' + ');
 };
+// Nowa grupa; przy kopii grupy nazwa i opis przechodzą na kopię („… (kopia)”)
+const domyslnaNazwaGrupy = (g) => 'Grupa ' + String(g.id).replace(/^g/, '');
+const maWlasnaNazwe = (g) => !!g && g.nazwa !== domyslnaNazwaGrupy(g);
+function nowaGrupa(zrodloId = null) {
+  const g = { id: 'g' + (++licznikGrupCzesci), nazwa: '', opis: '' };
+  g.nazwa = domyslnaNazwaGrupy(g);
+  const z = zrodloId && grupyCzesci.find((x) => x.id === zrodloId);
+  if (z && maWlasnaNazwe(z)) g.nazwa = z.nazwa.replace(/ \(kopia\)$/, '') + ' (kopia)';
+  if (z && z.opis) g.opis = z.opis;
+  grupyCzesci.push(g);
+  return g;
+}
+
+// Nazwa i opis grupy / opis części — wpisane albo podyktowane; trafiają do pakietu dla AI (pakiet.json, CZYTAJ_MNIE_AI.md),
+// do projektu .cadvr, a nazwa grupy także do drzewa i do STEP (podzłożenie)
+function odswiezPoOpisie() {
+  odswiezGrupyWDrzewie();
+  if (selectedObj && ui.picked.style.display !== 'none') showPicked(selectedObj);
+}
+function nazwijGrupe(g) {
+  if (!g) { say('To nie jest grupa — najpierw zgrupuj elementy'); return null; }
+  const ile = opisElementow(elementyGrupy(g.id).map(obiektGrupy).filter(Boolean));
+  return edytujTekst({ tytul: `Nazwa grupy (${ile})`, tekst: maWlasnaNazwe(g) ? g.nazwa : '', podpowiedz: 'Nazwa grupy, np. „Chwytak lewy”',
+    ustaw: (t) => { g.nazwa = t.replace(/\s+/g, ' ').trim() || domyslnaNazwaGrupy(g); odswiezPoOpisie(); } });
+}
+function opiszGrupe(g) {
+  if (!g) { say('To nie jest grupa — najpierw zgrupuj elementy'); return null; }
+  return edytujTekst({ tytul: `Opis grupy „${g.nazwa}” (dla pakietu AI)`, tekst: g.opis || '', podpowiedz: 'Co to jest, do czego służy, jak ma się ruszać…',
+    ustaw: (t) => { g.opis = t.trim(); odswiezPoOpisie(); } });
+}
+function opiszCzesc(p) {
+  if (!p) { say('Najpierw wskaż część'); return null; }
+  return edytujTekst({ tytul: `Opis części „${p.name}” (dla pakietu AI)`, tekst: p.opis || '', podpowiedz: 'Co to za część, z czego, do czego służy…',
+    ustaw: (t) => { p.opis = t.trim(); odswiezPoOpisie(); } });
+}
+
 function grupujElementy(meshes) {                // części i rysunki → jedna grupa
   const lista = [...new Set(meshes.map(obiektGrupy).filter(Boolean))];
   if (lista.length < 2) { say('Do grupy potrzeba co najmniej dwóch elementów (części albo rysunków)'); return null; }
   pushUndo({ type: 'grupa', items: lista.map((q) => ({ p: q, prev: q.grupa || null })) });
-  const g = { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-  grupyCzesci.push(g);
+  const g = nowaGrupa();
   lista.forEach((q) => { q.grupa = g.id; });
   sprzatnijGrupyCzesci();
-  say(`${g.nazwa}: ${opisElementow(lista)} — chwytasz je razem (B – cofnij)`);
+  say(`${g.nazwa}: ${opisElementow(lista)} — chwytasz je razem; nazwij ją w okienku części („Nazwa grupy”) (B – cofnij)`);
   return g;
 }
 function rozgrupujElementy(meshes) {
@@ -1221,7 +1266,7 @@ function utworzKopie(m) {
   m.parent.add(c);
   c.updateMatrix();
   c.userData.origMatrix = c.matrix.clone();
-  const p = { mesh: c, name: c.name, path: [...src.path.slice(0, -1), c.name], kopia: true, zr: src.zr, grupa: null, bezPrzekroju: !!src.bezPrzekroju };   // ta sama bryła źródłowa (zapis STEP)
+  const p = { mesh: c, name: c.name, path: [...src.path.slice(0, -1), c.name], kopia: true, zr: src.zr, grupa: null, bezPrzekroju: !!src.bezPrzekroju, opis: src.opis || '' };   // ta sama bryła źródłowa (zapis STEP)
   c.userData.part = p;
   const i0 = treeRows.findIndex((r) => r.obj === m);
   p.el = addTreeRow(c, c.name, i0 >= 0 ? treeRows[i0].depth : 0, true);
@@ -1241,8 +1286,7 @@ function copyParts(meshes) {
   syncGhostButtons();
   const zGrup = new Set(meshes.map((m) => m.userData.part && m.userData.part.grupa));
   if (copies.length > 1 && zGrup.size === 1 && [...zGrup][0]) {   // kopia całej grupy = nowa grupa
-    const g = { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-    grupyCzesci.push(g);
+    const g = nowaGrupa([...zGrup][0]);
     copies.forEach((c) => { c.userData.part.grupa = g.id; });
     odswiezGrupyWDrzewie();
   }
@@ -1270,8 +1314,7 @@ function kopiujTrzymane(meshes) {
   const zGrup = new Set(meshes.map((m) => obiektGrupy(m) && obiektGrupy(m).grupa));
   if (rys.length && czesci.length + rys.length > 1 && zGrup.size === 1 && [...zGrup][0]) {   // kopia całej grupy = nowa grupa
     const g0 = czesci.length && czesci[0].userData.part.grupa;
-    const g = g0 ? grupyCzesci.find((x) => x.id === g0) : { id: 'g' + (++licznikGrupCzesci), nazwa: 'Grupa ' + licznikGrupCzesci };
-    if (!g0) grupyCzesci.push(g);
+    const g = g0 ? grupyCzesci.find((x) => x.id === g0) : nowaGrupa([...zGrup][0]);
     czesci.forEach((c) => { c.userData.part.grupa = g.id; });
     rys.forEach((k) => { k.grupa = g.id; });
   }
@@ -1356,13 +1399,18 @@ function showPicked(obj) {
   const g = p && grupaCzesci(p);
   const st = obj.userData.stroke, gs = st && grupaCzesci(st);
   ui.pickedText.textContent = (selectedMeshes.length > 1 ? `Zaznaczone: ${opisElementow(selectedMeshes.map(obiektGrupy).filter(Boolean))}\n` : '') +
-    (p ? `Część: ${p.name}\nŚcieżka: ${p.path.join(' › ')}` : st ? 'Rysunek' : `Podzłożenie: ${obj.name}`) + (g || gs ? `\nW grupie: ${(g || gs).nazwa}` : '');
+    (p ? `Część: ${p.name}\nŚcieżka: ${p.path.join(' › ')}` : st ? 'Rysunek' : `Podzłożenie: ${obj.name}`) + (g || gs ? `\nW grupie: ${(g || gs).nazwa}` : '') +
+    ((g || gs) && (g || gs).opis ? `\nOpis grupy: ${(g || gs).opis}` : '') + (p && p.opis ? `\nOpis części: ${p.opis}` : '');
   const first = meshesOf(obj)[0];
   if (first) ui.partColor.value = '#' + mats(first)[0].color.getHexString();
   ui.partGhost.classList.toggle('primary', isGhost(obj));
   ui.partNoSection.classList.toggle('primary', selectedMeshes.length > 0 && selectedMeshes.every((m) => m.userData.part && m.userData.part.bezPrzekroju));
   ui.partGroup.disabled = selectedMeshes.length < 2;
   ui.partUngroup.disabled = !selectedMeshes.some((m) => obiektGrupy(m) && obiektGrupy(m).grupa);
+  ui.partOpis.disabled = !p; ui.partOpis.textContent = p && p.opis ? 'Zmień opis części' : 'Opisz część';
+  ui.grNazwa.disabled = ui.grOpis.disabled = !(g || gs);
+  ui.grNazwa.textContent = maWlasnaNazwe(g || gs) ? 'Zmień nazwę grupy' : 'Nazwij grupę';
+  ui.grOpis.textContent = (g || gs) && (g || gs).opis ? 'Zmień opis grupy' : 'Opisz grupę';
   const czM = (selectedMeshes.length ? selectedMeshes : meshesOf(obj)).filter((m) => m.userData.part);
   ui.partManip.disabled = !czM.length;
   ui.partManip.classList.toggle('primary', czM.length > 0 && czM.every((m) => m.userData.part.manipulacja));
@@ -1960,19 +2008,49 @@ function autoPlaceNote(note, anchorW) {
 // ----------------------------------------------------------------------------
 // EDYCJA TEKSTU KOMENTARZA (klawiatura w goglach, klawiatura Quest, głos, panel PC)
 // ----------------------------------------------------------------------------
+// Tytuł edytora: komentarz albo inny tekst (nazwa / opis grupy, opis części, opis pakietu — „udawany komentarz” z polem tytul)
+const tytulEdycji = (note) => note.tytul || `Komentarz ${note.num}` + (note.part ? ` · część: ${note.part.name}` : '');
+
+// Wspólny edytor tekstu (klawiatura w goglach, klawiatura Quest, dyktowanie, pole na PC) dla tekstów innych niż komentarze.
+// ustaw(t) dostaje tekst przy każdej zmianie (też przy cofaniu B).
+function edytujTekst({ tytul, tekst, ustaw, podpowiedz }) {
+  const obj = { num: '', part: null, tytul, podpowiedz, bezUsuwania: true, text: tekst || '', setText(t) { this.text = t; ustaw(t); } };
+  openNoteEditor(obj, false);
+  return obj;
+}
+
 function openNoteEditor(note, isNew) {
   if (edit && edit.note !== note) closeNoteEditor(true);
-  edit = { note, isNew, text: note.text, prevText: note.text, shift: false, voice: '' };
+  edit = { note, isNew, text: note.text, prevText: note.text, shift: false, voice: '', zapiszPoGlosie: false };
   if (renderer.xr.isPresenting) {
     pal.returnPage = pal.page === 'klawiatura' ? pal.returnPage : pal.page;
     pal.page = 'klawiatura';
     S.paletteVisible = true;
   }
   ui.noteBox.style.display = 'block';
-  ui.noteTitle.textContent = `Komentarz ${note.num}` + (note.part ? ` · część: ${note.part.name}` : '');
+  ui.noteTitle.textContent = tytulEdycji(note);
   ui.noteText.value = note.text;
+  ui.noteText.placeholder = note.podpowiedz || 'Treść komentarza…';
+  ui.noteDelete.style.display = note.bezUsuwania ? 'none' : '';
   ui.noteStatus.textContent = '';
+  ui.noteVoice.textContent = 'Dyktuj';
   if (!renderer.xr.isPresenting) setTimeout(() => ui.noteText.focus(), 0);
+  // dyktowanie od razu (gogle: domyślnie tak) — mówisz, potem „Gotowe”
+  const odRazu = renderer.xr.isPresenting ? CONFIG.DYKTUJ_OD_RAZU_GOGLE : CONFIG.DYKTUJ_OD_RAZU_PC;
+  if (odRazu && voice.mode() && !voice.active && !voice.busy) toggleVoice();
+}
+
+// „Gotowe”: jeśli trwa nagrywanie — zatrzymaj, poczekaj na rozpoznany tekst i dopiero wtedy zapisz
+function zakonczEdycje() {
+  if (!edit) return;
+  if (voice.active || voice.busy) {
+    edit.zapiszPoGlosie = true;
+    const st = 'Kończę nagranie i rozpoznaję tekst — zapiszę sam…';
+    edit.voice = st; ui.noteStatus.textContent = st;
+    if (voice.active) voice.stop();
+    return;
+  }
+  closeNoteEditor(true);
 }
 
 function editSetText(t) {
@@ -1993,7 +2071,7 @@ function closeNoteEditor(save) {
   if (save) {
     note.setText(text);
     if (isNew) { pushUndo({ type: 'add', obj: note, list: notes }); say(`Dodano komentarz ${note.num}`); }
-    else if (text !== prevText) { pushUndo({ type: 'text', note, prev: prevText }); say(`Zmieniono komentarz ${note.num}`); }
+    else if (text !== prevText) { pushUndo({ type: 'text', note, prev: prevText }); say(note.tytul ? `${note.tytul}: zapisano (B – cofnij)` : `Zmieniono komentarz ${note.num}`); }
   } else if (isNew) {
     const i = notes.indexOf(note);
     if (i >= 0) notes.splice(i, 1);
@@ -2186,7 +2264,8 @@ function cofnijWpis(u) {
     say('Cofnięto przesunięcie');
   } else if (u.type === 'text') {
     u.note.setText(u.prev);
-    say(`Cofnięto zmianę komentarza ${u.note.num}`);
+    if (u.note.tytul && edit && edit.note === u.note) editSetText(u.prev);
+    say(u.note.tytul ? `Cofnięto: ${u.note.tytul}` : `Cofnięto zmianę komentarza ${u.note.num}`);
   } else if (u.type === 'notepos') {
     u.note.setPos(u.prev);
     say('Cofnięto przesunięcie komentarza');
@@ -2227,7 +2306,7 @@ function cofnijWpis(u) {
   } else if (u.type === 'grupa') {
     u.items.forEach(({ p, prev }) => {
       p.grupa = prev;
-      if (prev && !grupyCzesci.some((g) => g.id === prev)) grupyCzesci.push({ id: prev, nazwa: 'Grupa ' + prev.slice(1) });
+      if (prev && !grupyCzesci.some((g) => g.id === prev)) grupyCzesci.push(grupyRozwiazane.get(prev) || { id: prev, nazwa: 'Grupa ' + prev.slice(1), opis: '' });
     });
     sprzatnijGrupyCzesci();
     say('Cofnięto grupowanie');
@@ -2526,7 +2605,11 @@ function layoutPalette() {
       row(650, 100, [{ id: 'grp:wiele', text: 'Zaznaczaj wiele', icon: 'wiele', active: !!S.wiele, flex: 1.3 },
                      { id: 'grp:grupuj', text: 'Grupuj', icon: 'grupuj', disabled: ile < 2 },
                      { id: 'grp:rozgrupuj', text: 'Rozgrupuj', icon: 'rozgrupuj', disabled: !selectedMeshes.some((m) => m.userData.part && m.userData.part.grupa) }], IN0, IN1);
-      info(800, 'Trzymasz część: prawy spust = kopia, A = ukryj · B = cofnij', 40, 'left', '#9aa0a6');
+      card(796, 160, 'Nazwy i opisy — dla pakietu AI (mów albo pisz)');
+      row(836, 100, [{ id: 'cz:opis', text: pp && pp.opis ? 'Opis części ✓' : 'Opisz część', icon: 'komentarz', active: !!(pp && pp.opis), disabled: !pp },
+                     { id: 'grp:nazwa', text: g ? (maWlasnaNazwe(g) ? 'Nazwa: ' + g.nazwa : 'Nazwij grupę') : 'Nazwa grupy', icon: 'grupuj', active: maWlasnaNazwe(g), disabled: !g, flex: 1.6 },
+                     { id: 'grp:opis', text: g && g.opis ? 'Opis grupy ✓' : 'Opisz grupę', icon: 'komentarz', active: !!(g && g.opis), disabled: !g }], IN0, IN1);
+      info(966, 'Trzymasz część: prawy spust = kopia, A = ukryj · B = cofnij', 40, 'left', '#9aa0a6');
     }
     row(1032, 96, [{ id: 'cz:back', text: 'Wróć', icon: 'wroc' }, { id: 'page:drzewo', text: 'Drzewo', icon: 'drzewo' }]);
   } else if (pal.page === 'menu' && pal.menuView === 'glowne') {
@@ -2590,9 +2673,9 @@ function layoutPalette() {
     }
     listNav(1036, 'listScroll', recentList.length, PAL.LIST_ROWS + 1, [{ id: 'menu:back', text: '◀ Menu', flex: 1.2 }]);
   } else if (pal.page === 'klawiatura' && edit) {
-    info(20, `Komentarz ${edit.note.num}` + (edit.note.part ? ' · ' + edit.note.part.name : ''), 48, 'left', CONFIG.NOTE_COLOR);
+    info(20, edit.note.tytul || `Komentarz ${edit.note.num}` + (edit.note.part ? ' · ' + edit.note.part.name : ''), 48, 'left', CONFIG.NOTE_COLOR);
     B.push({ kind: 'textbox', id: 'noop', text: edit.text, x: P, y: 76, w: W - 2 * P, h: 210 });
-    info(294, edit.voice || 'Pisz promieniem i spustem albo naciśnij „Mów”.', 48, 'left', edit.voice ? '#ffd27a' : '#9aa0a6');
+    info(294, edit.voice || (voice.mode() ? 'Naciśnij „Mów” i powiedz tekst albo pisz promieniem i spustem.' : 'Pisz promieniem i spustem (mówienie: klucz Gemini w Ustawieniach na PC).'), 48, 'left', edit.voice ? '#ffd27a' : '#9aa0a6');
     const sh = (c) => (edit.shift ? c.toUpperCase() : c);
     const keys = (y, chars, extra = []) => row(y, 90, [...chars.split('').map((c) => ({ id: 'kb:' + c, text: sh(c) })), ...extra]);
     keys(350, '1234567890');
@@ -2604,7 +2687,7 @@ function layoutPalette() {
     row(860, 90, [{ id: 'kb:voice', text: voice.active ? 'Stop' : 'Mów', active: voice.active, flex: 1.6 }, { id: 'kb:space', text: 'Spacja', flex: 3.4 },
                   { id: 'kb:enter', text: 'Enter', flex: 1.4 }, ...(sys ? [{ id: 'kb:system', text: 'Klaw. Quest', flex: 2 }] : [])]);
     row(962, 96, [{ id: 'kb:cancel', text: 'Anuluj' }, { id: 'kb:clear', text: 'Wyczyść' },
-                  ...(edit.isNew ? [] : [{ id: 'kb:delete', text: 'Usuń' }]), { id: 'kb:done', text: 'Gotowe', active: true }]);
+                  ...(edit.isNew || edit.note.bezUsuwania ? [] : [{ id: 'kb:delete', text: 'Usuń' }]), { id: 'kb:done', text: 'Gotowe', active: true }]);
   }
   pal.buttons = B;
   return B;
@@ -2811,6 +2894,8 @@ function paletteAction(id) {
     else if (v === 'wiele') { S.wiele = !S.wiele; say(S.wiele ? 'Zaznaczaj wiele: wskazuj kolejne części spustem' : 'Zaznaczanie jednej części'); }
     else if (v === 'grupuj') { grupujZaznaczone(); S.wiele = false; }
     else if (v === 'rozgrupuj') rozgrupujZaznaczone();
+    else if (v === 'nazwa') nazwijGrupe(grupaCzesci(selectedObj && selectedObj.userData.part));
+    else if (v === 'opis') opiszGrupe(grupaCzesci(selectedObj && selectedObj.userData.part));
   }
   else if (k === 'cz') {
     const o = selectedObj;
@@ -2818,6 +2903,7 @@ function paletteAction(id) {
     else if (!o) say('Najpierw wskaż część');
     else if (v === 'hide') { hideObjects([o]); say('Ukryto: ' + o.name + ' (B – cofnij)'); }
     else if (v === 'ghost') toggleGhost(o);
+    else if (v === 'opis') opiszCzesc(o.userData.part);
     else if (v === 'only') treeCommand('only');
     else if (v === 'origcolor') { restoreColors(selectedMeshes); say('Kolor oryginalny'); }
     else if (v.startsWith('color:')) { paintMeshes(selectedMeshes, CONFIG.COLORS[Number(v.split(':')[1])]); say('Zmieniono kolor (B – cofnij)'); }
@@ -2864,7 +2950,7 @@ function paletteAction(id) {
   else if (k === 'drvi') browserOpenItem(Number(v));
   else if (k === 'rec') openRecent(Number(v));
   else if (k === 'kb') {
-    if (v === 'done') closeNoteEditor(true);
+    if (v === 'done') zakonczEdycje();
     else if (v === 'cancel') closeNoteEditor(false);
     else if (v === 'delete') deleteEditedNote();
     else if (v === 'voice') toggleVoice();
@@ -4098,18 +4184,18 @@ const voice = {
     const m = this.mode();
     return m === 'gemini' ? `Gemini (${geminiModel()}) — klucz ustawiony` : m === 'web' ? 'Rozpoznawanie mowy przeglądarki' : 'Brak — wpisz klucz Gemini w Ustawieniach na PC';
   },
-  async start(onText, onStatus) {
+  async start(onText, onStatus, onKoniec = () => {}) {
     if (this.active || this.busy) return;
     const m = this.mode();
     this.cancelled = false;
-    if (!m) { onStatus('Brak dyktowania: wpisz klucz Gemini w Ustawieniach (na PC)'); return; }
+    if (!m) { onStatus('Brak dyktowania: wpisz klucz Gemini w Ustawieniach (na PC)'); onKoniec(); return; }
     if (m === 'web') {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const rec = new SR();
       rec.lang = CONFIG.VOICE_LANG; rec.interimResults = false; rec.maxAlternatives = 1;
       rec.onresult = (e) => { const t = Array.from(e.results).map((r) => r[0].transcript).join(' ').trim(); if (t && !this.cancelled) onText(t); };
       rec.onerror = (e) => onStatus('Błąd rozpoznawania mowy: ' + e.error);
-      rec.onend = () => { this.active = false; this.rec = null; onStatus(''); };
+      rec.onend = () => { this.active = false; this.rec = null; onStatus(''); onKoniec(); };
       this.rec = rec; this.active = true;
       onStatus('Słucham… mów teraz');
       rec.start();
@@ -4117,14 +4203,14 @@ const voice = {
     }
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (e) { onStatus('Brak dostępu do mikrofonu: ' + e.message); return; }
+    } catch (e) { onStatus('Brak dostępu do mikrofonu: ' + e.message); onKoniec(); return; }
     const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
     const chunks = [];
     this.recorder = new MediaRecorder(this.stream, mime ? { mimeType: mime } : undefined);
     this.recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     this.recorder.onstop = async () => {
       this.stream.getTracks().forEach((t) => t.stop());
-      this.active = false; clearTimeout(this.timer);
+      this.active = false; clearTimeout(this.timer); this.koniecCiszy();
       if (this.cancelled) return;
       this.busy = true;
       onStatus('Rozpoznaję tekst…');
@@ -4134,11 +4220,38 @@ const voice = {
         onStatus(t ? '' : 'Nic nie usłyszałem — spróbuj jeszcze raz');
       } catch (e) { onStatus('Błąd Gemini: ' + e.message); }
       this.busy = false;
+      onKoniec();
     };
     this.recorder.start();
     this.active = true;
-    onStatus(`Słucham… mów, potem naciśnij „Stop” (max ${CONFIG.VOICE_MAX_SECONDS} s)`);
+    onStatus(`Słucham… mów — skończę sam po chwili ciszy (albo „Stop” / „Gotowe”, max ${CONFIG.VOICE_MAX_SECONDS} s)`);
     this.timer = setTimeout(() => this.stop(), CONFIG.VOICE_MAX_SECONDS * 1000);
+    this.sluchajCiszy();
+  },
+  // Koniec nagrania po ciszy: głośność mikrofonu co 0,1 s; gdy już mówiłeś, a potem cisza przez VOICE_CISZA_S → stop
+  sluchajCiszy() {
+    if (!CONFIG.VOICE_CISZA_S) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ac = new AC();
+      const an = this.ac.createAnalyser();
+      an.fftSize = 1024;
+      this.ac.createMediaStreamSource(this.stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let mowil = false, glosno = performance.now();
+      this.ciszaInt = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let s = 0; for (const v of buf) s += v * v;
+        const rms = Math.sqrt(s / buf.length), t = performance.now();
+        this.glosnosc = rms;
+        if (rms > CONFIG.VOICE_PROG_GLOSNOSCI) { mowil = true; glosno = t; }
+        else if (mowil && t - glosno > CONFIG.VOICE_CISZA_S * 1000) this.stop();
+      }, 100);
+    } catch { /* bez wykrywania ciszy — zostaje „Stop” */ }
+  },
+  koniecCiszy() {
+    clearInterval(this.ciszaInt); this.ciszaInt = 0;
+    if (this.ac) { this.ac.close().catch(() => {}); this.ac = null; }
   },
   stop() {
     if (this.rec) this.rec.stop();
@@ -4150,13 +4263,17 @@ const voice = {
 function toggleVoice() {
   if (!edit) return;
   if (voice.active) { voice.stop(); return; }
-  const status = (st) => { if (edit) edit.voice = st; ui.noteStatus.textContent = st; ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; };
+  const status = (st) => { if (edit && !edit.zapiszPoGlosie) edit.voice = st; ui.noteStatus.textContent = st; ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; };
+  const ed = edit;
   voice.start((t) => {
     if (!edit) return;
     const base = edit.text;
     editSetText(base + (base && !/\s$/.test(base) ? ' ' : '') + t);
     edit.note.setText(edit.text);
-  }, status).then(() => { ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; });
+  }, status, () => {                                // nagranie skończone (tekst wpisany albo błąd)
+    ui.noteVoice.textContent = 'Dyktuj';
+    if (edit && edit === ed && edit.zapiszPoGlosie) closeNoteEditor(true);
+  }).then(() => { ui.noteVoice.textContent = voice.active ? 'Stop' : 'Dyktuj'; });
 }
 
 // ============================================================================
@@ -4204,6 +4321,9 @@ function setupUI() {
   ui.zdjProg.addEventListener('input', () => { if (zdjeciePC) zdjeciePC.ustaw({ prog: Number(ui.zdjProg.value) / 100 }); });
   ui.zdjSkala.addEventListener('input', () => { if (zdjeciePC) { const k = Number(ui.zdjSkala.value) / 100; zdjeciePC.root.scale.set(zdjeciePC.szer * k, zdjeciePC.wys * k, 1); } });
   ui.partUngroup.addEventListener('click', () => { rozgrupujZaznaczone(); showPicked(selectedObj); });
+  ui.partOpis.addEventListener('click', () => opiszCzesc(selectedObj && selectedObj.userData.part));
+  ui.grNazwa.addEventListener('click', () => nazwijGrupe(grupaCzesci(selectedObj && (selectedObj.userData.part || selectedObj.userData.stroke))));
+  ui.grOpis.addEventListener('click', () => opiszGrupe(grupaCzesci(selectedObj && (selectedObj.userData.part || selectedObj.userData.stroke))));
   // Montaż
   ui.mtNorma.innerHTML = Object.entries(MONTAZ.NORMY).map(([k, n]) => `<option value="${k}">${n.nazwa} — ${n.opis}</option>`).join('');
   ui.mtD.innerHTML = MONTAZ.ROZMIARY.map((d) => `<option value="${d}">M${d}</option>`).join('');
@@ -4271,7 +4391,7 @@ function setupUI() {
   });
   ui.btnSzk.addEventListener('click', () => przelaczSzkicownik(!szkicownikAktywny()));
   ui.noteText.addEventListener('input', () => { if (edit) { edit.text = ui.noteText.value; edit.note.setText(edit.text); } });
-  ui.noteSave.addEventListener('click', () => closeNoteEditor(true));
+  ui.noteSave.addEventListener('click', () => zakonczEdycje());
   ui.noteCancel.addEventListener('click', () => closeNoteEditor(false));
   ui.noteDelete.addEventListener('click', deleteEditedNote);
   ui.noteVoice.addEventListener('click', toggleVoice);
@@ -4367,7 +4487,7 @@ function setupUI() {
 // ============================================================================
 // OKIENKO PRZY CZĘŚCI (gogle: Wskaż + spust na części) — ukryj, półprzezroczysta, bez przekroju, kolor, grupy
 // ============================================================================
-const OKNO = { W: 1024, H: 600 };
+const OKNO = { W: 1024, H: 700 };
 const okno = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', obj: null };
 
 function setupOkno() {
@@ -4436,8 +4556,11 @@ function layoutOkno() {
                                       : { id: 'grupuj', text: `Grupuj (${czesci.length})`, icon: 'grupuj', disabled: czesci.length < 2 },
                 { id: 'manip', text: 'Do manipulacji', icon: 'dlon', active: czesci.length > 0 && czesci.every((m) => m.userData.part.manipulacja), disabled: !czesci.length, flex: 1.3 },
                 { id: 'wiecej', text: 'Więcej', icon: 'menu' }]);
-  B.push({ kind: 'info', id: 'noop', x: P, y: 492, w: W - 2 * P, h: 80, color: '#9aa0a6', align: 'center',
-           text: S.wiele ? 'Wskazuj kolejne części spustem · Grupuj = jedna grupa' : 'Spust obok modelu – zamknij · B – cofnij' });
+  row(490, 92, [{ id: 'opisCz', text: p && p.opis ? 'Opis części ✓' : 'Opisz część', icon: 'komentarz', active: !!(p && p.opis), disabled: !p },
+                { id: 'grNazwa', text: g ? (maWlasnaNazwe(g) ? 'Nazwa: ' + g.nazwa : 'Nazwij grupę') : 'Nazwa grupy', icon: 'grupuj', active: maWlasnaNazwe(g), disabled: !g, flex: 1.6 },
+                { id: 'grOpis', text: g && g.opis ? 'Opis grupy ✓' : 'Opisz grupę', icon: 'komentarz', active: !!(g && g.opis), disabled: !g }]);
+  B.push({ kind: 'info', id: 'noop', x: P, y: 596, w: W - 2 * P, h: 80, color: '#9aa0a6', align: 'center',
+           text: S.wiele ? 'Wskazuj kolejne części spustem · Grupuj = jedna grupa' : 'Nazwy i opisy idą do pakietu AI · B – cofnij' });
   okno.buttons = B;
   return B;
 }
@@ -4483,6 +4606,9 @@ function oknoAction(v) {
   else if (v === 'wiele') { S.wiele = !S.wiele; say(S.wiele ? 'Zaznaczaj wiele: wskazuj kolejne części spustem' : 'Zaznaczanie jednej części'); }
   else if (v === 'grupuj') { grupujZaznaczone(); S.wiele = false; }
   else if (v === 'rozgrupuj') rozgrupujZaznaczone();
+  else if (v === 'opisCz') opiszCzesc(o.userData.part);
+  else if (v === 'grNazwa') nazwijGrupe(grupaCzesci(o.userData.part));
+  else if (v === 'grOpis') opiszGrupe(grupaCzesci(o.userData.part));
   else if (v === 'wiecej') { if (pal.page !== 'czesc') pal.returnPage = pal.page; pal.page = 'czesc'; S.paletteVisible = true; zamknijOkno(); }
 }
 
@@ -5621,7 +5747,7 @@ function czesciDoPakietu() {
     const kol = [].concat(m.material)[0];
     const g = grupaCzesci(p);
     return { nazwa: p.name, sciezka: (p.path || []).join(' / '), widoczna: isVisibleDeep(m), do_manipulacji: !!p.manipulacja,
-             grupa: g ? g.nazwa : null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
+             grupa: g ? g.nazwa : null, opis: p.opis || null, kolor: kol && kol.color ? '#' + kol.color.getHexString(THREE.SRGBColorSpace) : null,
              ramka_mm: { min: mm(b.min.multiplyScalar(1000)), max: mm(b.max.multiplyScalar(1000)) },
              przesunieta: !!(m.userData.origMatrix && !m.matrix.equals(m.userData.origMatrix)) };
   });
@@ -5641,9 +5767,26 @@ function pakietJson(pk, zModelem) {
     zdjecia_uzytkownika: pk.zdjecia.map(({ blob, ...z }) => z),
     rzuty_standardowe: pk.widoki.map(({ blob, ...w }) => w),
     czesci: czesciDoPakietu(),
-    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name) })),
+    grupy: grupyCzesci.map((g) => ({ nazwa: g.nazwa, nazwa_od_uzytkownika: maWlasnaNazwe(g), opis: g.opis || null,
+                                     czesci: parts.filter((p) => p.grupa === g.id).map((p) => p.name),
+                                     rysunki_3d: strokes.filter((x) => x.grupa === g.id).length, zdjecia: zdjecia.filter((z) => z.grupa === g.id).length,
+                                     kartki_2d: kartki.filter((k) => k.grupa === g.id).length })),
     manekiny: manekiny.map((m) => ({ nazwa: m.nazwa, wzrost_mm: Math.round(m.H * 1000), nogi: m.nogi })),
   };
+}
+
+// Grupy (z nazwą / opisem od użytkownika) i opisane części — żeby AI wiedziało, co jest co
+function opisyElementowAI(js) {
+  const gr = js.grupy.map((g) => {
+    const inne = [g.rysunki_3d ? `${g.rysunki_3d} rys. 3D` : '', g.zdjecia ? `${g.zdjecia} zdj.` : '', g.kartki_2d ? `${g.kartki_2d} szkic. 2D` : ''].filter(Boolean).join(', ');
+    return `- **${g.nazwa}**${g.nazwa_od_uzytkownika ? '' : ' (nazwa automatyczna)'}${g.opis ? ' — ' + g.opis.replace(/\s*\n\s*/g, ' ') : ''}\n` +
+           `  części (${g.czesci.length}): ${g.czesci.length ? g.czesci.map((c) => '`' + c + '`').join(', ') : '—'}${inne ? `; oraz ${inne}` : ''}`;
+  });
+  const cz = js.czesci.filter((c) => c.opis).map((c) => `- \`${c.nazwa}\`${c.grupa ? ` (grupa „${c.grupa}”)` : ''} — ${c.opis.replace(/\s*\n\s*/g, ' ')}`);
+  if (!gr.length && !cz.length) return '';
+  return `\n## Grupy i opisy elementów (od użytkownika)\n` +
+    (gr.length ? `Grupa = elementy, które użytkownik traktuje jako jedną całość (ruszają się razem). W odpowiedzi możesz używać nazwy grupy zamiast nazw części.\n${gr.join('\n')}\n` : '') +
+    (cz.length ? `${gr.length ? '\n' : ''}Opisane części:\n${cz.join('\n')}\n` : '');
 }
 
 function czytajMnieAI(pk, js) {
@@ -5656,7 +5799,7 @@ Jednostki: milimetry. Układ współrzędnych ${js.model.uklad_wspolrzednych}.
 
 ## Opis od użytkownika
 ${pk.komentarz || '(brak opisu)'}
-
+${opisyElementowAI(js)}
 ## Zawartość
 - \`pakiet.json\` — wszystkie dane liczbowe: położenie i kierunek kamery każdego zdjęcia, lista części z ramkami (min/max w mm), grupy, części przesunięte przez użytkownika.
 - Zdjęcia użytkownika (zrobione w goglach / na PC):
@@ -5771,8 +5914,8 @@ function akcjaPakietu(v) {
   else if (v === 'widoki') rzutyStandardowe();
   else if (v === 'usunOst') { const z = pk.zdjecia.pop(); if (z) say('Usunięto z pakietu: ' + z.plik); }
   else if (v === 'opis') {                         // edytor komentarza (klawiatura w goglach, klawiatura Quest, dyktowanie)
-    const opis = { num: 'pakietu AI', part: null, text: pk.komentarz, setText(t) { this.text = t; if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } };
-    openNoteEditor(opis, false);
+    edytujTekst({ tytul: 'Opis pakietu AI', tekst: pk.komentarz, podpowiedz: 'Co pokazujesz, czego oczekujesz od AI…',
+                  ustaw: (t) => { if (pakiet.aktywny) pakiet.aktywny.komentarz = t; odswiezPakietPC(); } });
   }
   else if (v === 'opisCzysc') { pk.komentarz = ''; say('Opis wyczyszczony'); }
   else if (v === 'model') pakiet.opcje.model = !pakiet.opcje.model;
@@ -6393,7 +6536,7 @@ async function stanProjektu() {
     const e = { nazwa: p.name, sciezka: p.path, m: Array.from(macierzZapisu(m).elements),
                 o: m.userData.origMatrix ? Array.from(m.userData.origMatrix.elements) : null, widoczna: m.visible,
                 kolory: ms.map((x) => x.color.toArray()), orig: ms.map((x) => (x.userData.origColor || x.color).toArray()),
-                pol: !!m.userData.ghost, bp: !!p.bezPrzekroju, man: !!p.manipulacja, grupa: p.grupa || null, kopia: !!p.kopia,
+                pol: !!m.userData.ghost, bp: !!p.bezPrzekroju, man: !!p.manipulacja, grupa: p.grupa || null, kopia: !!p.kopia, opis: p.opis || '',
                 zr: p.zr ? JSON.parse(JSON.stringify(p.zr)) : null };
     const zrodlo = m.userData.kopiaZ && m.userData.kopiaZ.userData.part;
     if (p.kopia && zrodlo && indeks.has(zrodlo)) e.kopiaZ = indeks.get(zrodlo);
@@ -6463,6 +6606,7 @@ function ustawStanCzesci(p, e) {
   if (!!p.bezPrzekroju !== !!e.bp) ustawBezPrzekroju([m], !!e.bp, true);
   p.manipulacja = !!e.man;
   p.grupa = e.grupa || null;
+  p.opis = e.opis || '';
   if (e.kopia) p.kopia = true;
 }
 
@@ -6856,7 +7000,7 @@ function exposeDebug() {                      // do testów automatycznych i dia
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },
-    requestScreenshot, shotStore, modelStore, undo, paletteAction, layoutPalette, refreshPaletteTexture, editKey, openNoteEditor, closeNoteEditor, createNote,
+    requestScreenshot, shotStore, modelStore, undo, paletteAction, nazwijGrupe, opiszGrupe, opiszCzesc, edytujTekst, zakonczEdycje, voice, grupujElementy, grupaCzesci, maWlasnaNazwe, oknoAction, layoutOkno, showPicked, layoutPalette, refreshPaletteTexture, editKey, openNoteEditor, closeNoteEditor, createNote,
     setSectionAxis, setSectionOn, sectionOffset, uploadPendingShots, saveSettings, syncCloudUI, browserList,
     zapiszProjekt, stanProjektu, otworzProjekt, czytajZip, autozapis, autozapisStan, sprawdzAutozapis, przywrocAutozapis, odrzucAutozapis, autoStore,
     get projektPlik() { return projektPlik; }, get szkZapis() { return szkZapis; }, get licznikZmian() { return licznikZmian; }, get zmianyZapisane() { return zmianyZapisane; },
