@@ -342,7 +342,7 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (243 sprawdzenia, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż, podłoga złożenia, skok i sfera, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (245 sprawdzeń, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż, podłoga złożenia, skok i sfera, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

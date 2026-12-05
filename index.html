@@ -5714,7 +5714,7 @@ function ustawWysokoscPodlogi(tryb) {
   if (!settings.podloga) settings.podloga = true;
   zbudujPodloge();
   syncPodlogaUI();
-  say(tryb === 'zero' ? 'Podłoga w zerze układu CAD' : `Podłoga pod modelem (${fmtMm(podlogaStan.h * 1000)} od zera na osi ${ui.upAxis.value})`);
+  say(tryb === 'zero' ? 'Podłoga w zerze układu CAD' : `Podłoga pod modelem (${fmtMm(podlogaStan.h * 1000)} mm od zera na osi ${ui.upAxis.value})`);
 }
 
 // nowy model / zmiana osi góry: podłoga od nowa (wysokość wg trybu); dołożony plik: tylko rozmiar
