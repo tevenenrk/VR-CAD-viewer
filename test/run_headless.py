@@ -1552,7 +1552,7 @@ def test_szkic2d(browser):
 
 # ---------------------------------------------------------------------------
 def test_montaz(browser):
-    print("\n=== CZĘŚĆ 9: MONTAŻ (śruby DIN i narzędzia w prawdziwym rozmiarze) + PODŁOGA z przyklejaniem ===")
+    print("\n=== CZĘŚĆ 9: MONTAŻ (śruby DIN i narzędzia w prawdziwym rozmiarze) + PODŁOGA ZŁOŻENIA z klejeniem, SKOK, SFERA gałką ===")
     errors = []
     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
     ctx.add_init_script(script=IWER_INIT)
@@ -1645,28 +1645,110 @@ def test_montaz(browser):
           r["nazwy"] == ["Klucz imbusowy 6 (DIN 911)", "Klucz plasko-oczkowy 13", "Wkretak plaski 5,5 × 125", "Kombinerki 180"] and r["h"] == "mt:ukryj" and r["ukryte"] and r["wrocily"], str(r))
     png = E("await T.palClick('page:montaz'); await T.palClick('mt:kat:sruby'); await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
     (OUT / "panel_montaz.png").write_bytes(base64.b64decode(png.split(",")[1]))
-    # podłoga i przyklejanie
+    # podłoga ZŁOŻENIA (w układzie modelu) i klejenie trzymanych części
     r = E("""await T.palClick('page:widok');
-             const widac0 = !!(V.podlogaStan.mesh && V.podlogaStan.mesh.visible);
-             await T.palClick('podloga:widok'); const widac1 = !!(V.podlogaStan.mesh && V.podlogaStan.mesh.visible);
+             const P = V.podlogaStan, box = V.ramkaModeluCad();
+             const widac0 = !!(P.mesh && P.mesh.visible), wModelu = !!P.mesh && P.mesh.parent === V.cadRoot;
+             const hDol = P.h, minZ = box.min.z;
+             await T.palClick('podloga:widok'); const widac1 = !!(P.mesh && P.mesh.visible);
              await T.palClick('podloga:widok');
-             const h = await T.palClick('podloga:przyklej');
-             return { widac0, widac1, widac2: V.podlogaStan.mesh.visible, przyklej: V.settings.przyklejanie, h };""")
-    check("Widok: podłoga widoczna (przełącznik), przyklejanie włączone", r["widac0"] and not r["widac1"] and r["widac2"] and r["przyklej"] and r["h"] == "podloga:przyklej", str(r))
-    r = E("""V.paletteAction('grab:model'); await T.frames(2);
-             const minY = () => { let m = Infinity; for (const p of V.parts) if (V.isVisibleDeep(p.mesh)) m = Math.min(m, new THREE.Box3().setFromObject(p.mesh).min.y); return m; };
-             const y0 = minY(), styk0 = V.podlogaStan.styk;
-             T.pose('right', [0.3, 1.1, -0.3]); await T.frames(3);
+             const klej0 = V.settings.przyklejZl;
+             await T.palClick('podloga:przyklej'); const klej1 = V.settings.przyklejZl;
+             await T.palClick('podloga:przyklej');
+             await T.palClick('podloga:zero'); const hZero = P.h;
+             await T.palClick('podloga:dol'); const hDol2 = P.h;
+             // obrót całego modelu: normalna podłogi (w świecie) = oś Z modelu (plik Z-up)
+             const q0 = V.pivot.quaternion.clone();
+             V.pivot.quaternion.setFromEuler(new THREE.Euler(0.4, 0.7, 0)); V.pivot.updateMatrixWorld(true);
+             const nP = new THREE.Vector3(0, 1, 0).transformDirection(P.mesh.matrixWorld), nM = new THREE.Vector3(0, 0, 1).transformDirection(V.cadRoot.matrixWorld);
+             const zgodna = nP.dot(nM);
+             V.pivot.quaternion.copy(q0); V.pivot.updateMatrixWorld(true);
+             return { widac0, wModelu, hDol, minZ, widac1, widac2: P.mesh.visible, klej0, klej1, klej2: V.settings.przyklejZl, hZero, hDol2, zgodna,
+                      siatka: P.siatka, rozmiar: P.rozmiar };""")
+    check("podłoga złożenia: w układzie modelu, pod najniższym punktem; widać / ukryta; „Zero CAD” / „Pod model”; obraca się z modelem",
+          r["widac0"] and r["wModelu"] and abs(r["hDol"] - r["minZ"]) < 1e-9 and not r["widac1"] and r["widac2"] and r["klej0"] and not r["klej1"] and r["klej2"]
+          and r["hZero"] == 0 and abs(r["hDol2"] - r["minZ"]) < 1e-9 and r["zgodna"] > 0.9999, str(r))
+    png = E("await T.palClick('page:widok'); await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+    (OUT / "panel_podloga.png").write_bytes(base64.b64decode(png.split(",")[1]))
+    page.screenshot(path=str(OUT / "screenshot_podloga.png"))
+    r = E("""V.paletteAction('grab:czesc'); V.paletteAction('tool:wskaz'); await T.frames(2);
+             const s = V.cadRoot.matrixWorld.getMaxScaleOnAxis();
+             const b0 = new THREE.Box3().setFromObject(T.part('Slup'));
+             T.tipAt('right', [(b0.min.x + b0.max.x) / 2, b0.max.y, (b0.min.z + b0.max.z) / 2], [0, -1, 0]); await T.frames(3);
              T.btn('right', 'squeeze', 1); await T.frames(3);
-             for (let k = 1; k <= 10; k++) { T.pose('right', [0.3, 1.1 - 0.15 * k, -0.3]); await T.frames(2); }
-             const naPodl = minY();
-             const styk = V.podlogaStan.styk - styk0;
-             T.pose('right', [0.3, 1.1 - 1.5 + y0 + 0.2, -0.3]); await T.frames(3);
-             const wyzej = minY();
+             const t = T.ctrl('right').userData.held;
+             const m = t && t.meshes[0];
+             const dno = () => { V.cadRoot.updateMatrixWorld(true); const ci = V.cadRoot.matrixWorld.clone().invert();
+                                 return new THREE.Box3().setFromObject(m).applyMatrix4(ci).min.z - V.podlogaStan.h; };
+             const d0 = dno() * s, styk0 = V.podlogaStan.styk, tip0 = T.ctrl('right').userData.tip.getWorldPosition(new THREE.Vector3());
+             const naDol = async (dy) => { T.tipAt('right', [tip0.x, tip0.y + dy, tip0.z], [0, -1, 0]); await T.frames(3); };
+             await naDol(0.1);                            // najpierw w górę (z płyty), potem w dół do podłogi
+             await naDol(-d0 + 0.012);                    // 1,2 cm nad podłogą (przed oczami) → przykleja się
+             const nad = dno() * s, styk = V.podlogaStan.styk - styk0;
+             await naDol(-d0 - 0.01);                     // 1 cm pod → też na podłodze
+             const pod = dno() * s;
+             await naDol(-d0 + 0.12);                     // podniesiona → odkleja się
+             const wyzej = dno() * s;
+             await naDol(-d0 - 0.2);                      // głęboko pod podłogą → przechodzi (np. pod spód złożenia)
+             const gleboko = dno() * s;
              T.btn('right', 'squeeze', 0); await T.frames(3);
-             return { y0, naPodl, styk, wyzej };""")
-    check("przyklejanie: trzymany model zatrzymuje się na podłodze (nie wchodzi pod nią), wibracja przy dotknięciu; podniesiony odkleja się",
-          r["y0"] > 0.05 and abs(r["naPodl"]) < 0.002 and r["styk"] == 1 and r["wyzej"] > 0.05, str(r))
+             await T.click('right', 'b-button');
+             return { nazwa: m && m.name, d0, nad, styk, pod, wyzej, gleboko, wrocila: Math.abs(dno() * s - d0) < 1e-6 };""")
+    check("klejenie: trzymana część blisko podłogi złożenia (nad / pod) staje na niej + wibracja; dalej — swobodnie; B cofa",
+          r["nazwa"] == "Slup" and r["d0"] > 0 and abs(r["nad"]) < 1e-6 and r["styk"] == 1 and abs(r["pod"]) < 1e-6 and abs(r["wyzej"] - 0.12) < 0.002
+          and r["gleboko"] < -0.15 and r["wrocila"], str(r))
+    # sfera: prawa gałka w trybie Sfera zmienia promień (nie skalę modelu); skok: obrót co Kąt, przesuw środka co Siatka (osie modelu)
+    r = E("""await T.palClick('page:narzedzia'); await T.palClick('grab:grupa'); await T.palClick('tool:wskaz');
+             const r0 = V.S.sphere, s0 = V.pivot.scale.x, dev = window.__xrDevice;
+             V.settings.przyklejZl = false;
+             dev.controllers.right.updateAxes('thumbstick', 0, -1); await T.frames(12); dev.controllers.right.updateAxes('thumbstick', 0, 0); await T.frames(2);
+             const r1 = V.S.sphere, s1 = V.pivot.scale.x;
+             await T.palClick('grab:czesc');
+             dev.controllers.right.updateAxes('thumbstick', 0, -1); await T.frames(6); dev.controllers.right.updateAxes('thumbstick', 0, 0); await T.frames(2);
+             const s2 = V.pivot.scale.x;
+             V.pivot.scale.setScalar(s0); V.pivot.updateMatrixWorld(true); await T.frames(2);
+             const hs = await T.palClick('skok:wl'); await T.palClick('skok:kat'); await T.palClick('skok:siatka');
+             const sk = { ...V.settings.skok };
+             const png = (await T.frames(2), V.pal.canvas.toDataURL('image/png'));
+             const m = T.part('Slup');
+             const b0 = new THREE.Box3().setFromObject(m);
+             const ci = () => { V.cadRoot.updateMatrixWorld(true); return V.cadRoot.matrixWorld.clone().invert(); };
+             const srodek = () => { m.geometry.computeBoundingBox(); return m.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(m.matrixWorld).applyMatrix4(ci()); };
+             const qCad = () => { const q = new THREE.Quaternion(); new THREE.Matrix4().multiplyMatrices(ci(), m.matrixWorld).decompose(new THREE.Vector3(), q, new THREE.Vector3()); return q; };
+             const c0 = srodek();
+             const tip = [(b0.min.x + b0.max.x) / 2, b0.max.y, (b0.min.z + b0.max.z) / 2];
+             T.tipAt('right', tip, [0, -1, 0]); await T.frames(3);
+             T.btn('right', 'squeeze', 1); await T.frames(3);
+             const held = (T.ctrl('right').userData.held || {}).meshes;
+             // mały ruch (1 cm, obrót 10°) → bez zmiany
+             const ustaw = async (dx, deg) => {
+               const c = T.ctrl('right'), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deg * Math.PI / 180);
+               const kier = new THREE.Vector3(0, -1, 0).applyQuaternion(q), gora = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+               const off = -c.userData.tip.position.z, e = new THREE.Vector3(tip[0] + dx, tip[1], tip[2]).addScaledVector(kier, -off);
+               const qq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(e, e.clone().add(kier), gora));
+               dev.controllers.right.position.set(e.x - T.off.x, e.y - T.off.y, e.z - T.off.z); dev.controllers.right.quaternion.set(qq.x, qq.y, qq.z, qq.w);
+               await T.frames(3);
+             };
+             await ustaw(0.004, 10);
+             const maly = { kat: qCad().angleTo(new THREE.Quaternion()) * 180 / Math.PI, ruch: srodek().distanceTo(c0) };
+             await ustaw(0.05, 33);
+             const q = qCad(), kat = q.angleTo(new THREE.Quaternion()) * 180 / Math.PI;
+             const os = new THREE.Vector3(q.x, q.y, q.z).normalize();
+             const d = srodek().sub(c0).multiplyScalar(1000);
+             const ile = V.controllers.find((c) => c.userData.handed === 'right').userData.held.skok.ile;
+             T.btn('right', 'squeeze', 0); await T.frames(3);
+             await T.click('right', 'b-button');
+             await T.palClick('skok:wl'); V.settings.przyklejZl = true;
+             return { r0, r1, s0, s1, s2, hs, sk, maly, kat, os: os.toArray(), d: d.toArray(), held: held && held.map((x) => x.name), ile, png,
+                      wrocila: srodek().distanceTo(c0) < 1e-9, wyl: V.settings.skok.wl };""")
+    (OUT / "panel_skok.png").write_bytes(base64.b64decode(r.pop("png").split(",")[1]))
+    check("tryb Sfera: prawa gałka powiększa sferę (model się nie skaluje); w trybie Część — skala modelu jak dawniej",
+          r["r1"] > r["r0"] * 1.3 and abs(r["s1"] - r["s0"]) < 1e-9 and r["s2"] > r["s0"] * 1.05, str({k: r[k] for k in ("r0", "r1", "s0", "s1", "s2")}))
+    reszta = [abs(v / 50 - round(v / 50)) * 50 for v in r["d"]]
+    check("skok: Kąt 15° → 45°, Siatka 10 → 50 mm; mały ruch nic nie zmienia; obrót 33° wokół pionu → 45° wokół osi Z modelu, środek co 50 mm",
+          r["hs"] == "skok:wl" and r["sk"] == {"wl": True, "kat": 45, "siatka": 50} and r["held"] == ["Slup"] and r["maly"]["kat"] < 1e-6 and r["maly"]["ruch"] < 1e-9
+          and abs(r["kat"] - 45) < 1e-4 and abs(abs(r["os"][2]) - 1) < 1e-6 and max(reszta) < 1e-3 and max(abs(v) for v in r["d"]) >= 49.9 and r["ile"] >= 1
+          and r["wrocila"] and not r["wyl"], str({k: r[k] for k in r if k != "sk"}))
     page.close()
     ctx.close()
     check("montaż i podłoga: brak błędów w konsoli", not errors, "; ".join(errors[:5]))

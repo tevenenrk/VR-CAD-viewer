@@ -49,7 +49,7 @@ Otwierasz go jak zwykły model i pracujesz dalej. Plik STEP do CAD robisz osobno
 | Spust | wybrane narzędzie: **Wskaż** (nazwa i wybór części), **Rysuj** (linia w powietrzu, grubość zależy od siły nacisku; kulka pędzla 8 cm przed kontrolerem), **Belka** (prosta bryła od A do B), **Gumka**, **Miarka** (od punktu do punktu na powierzchni), **Kolor** (maluje część), **Komentarz** (płytka ze strzałką), **Przekrój** (płaszczyzna cięcia w ręce) |
 | Grip przy części | chwyć **część** albo **wszystko w sferze** (tryb w panelu); tak samo chwytasz **rysunki** z narzędzia Rysuj |
 | Trzymasz część / rysunek + prawy spust | **kopia** zostaje w tym miejscu (cała grupa, jeśli trzymasz grupę), a Ty dalej trzymasz oryginał |
-| Trzymasz kilka elementów + **wciśnięcie gałki** | trzymane części i rysunki stają się **grupą**; ponowne wciśnięcie przy trzymanej grupie = rozgrupuj |
+| Trzymasz kilka elementów + **wciśnięcie gałki** | trzymane części i rysunki stają się **grupą** (napis przy chwycie przypomina); ponowne wciśnięcie przy trzymanej grupie = rozgrupuj |
 | Trzymasz część + A | **ukryj** trzymaną część (B – cofnij) |
 | Wskaż + spust na części | **okienko przy części**: Ukryj, Półprzezroczysta, **Bez przekroju**, Tylko ta, kolory, Kolor oryginalny, Zaznaczaj wiele / Grupuj / Rozgrupuj, Więcej. Spust obok modelu albo ✕ zamyka |
 | Grip w pustym miejscu | chwyć cały model |
@@ -58,12 +58,12 @@ Otwierasz go jak zwykły model i pracujesz dalej. Plik STEP do CAD robisz osobno
 | B | cofnij |
 | X | pokaż / ukryj panel (na lewym kontrolerze, klikasz promieniem prawego + spust) |
 | Y | reset pozycji modelu |
-| Prawa gałka ↑↓ | grubość pędzla / gumki, przy Przekroju przesuw płaszczyzny, w innych narzędziach skala modelu |
-| Lewa gałka ↑↓ | wielkość sfery chwytu (tryb Grupa) |
+| Prawa gałka ↑↓ | grubość pędzla / gumki, przy Przekroju przesuw płaszczyzny; w trybie chwytania **Sfera** – wielkość sfery; w innych przypadkach skala modelu |
+| Lewa gałka ↑↓ | wielkość sfery chwytu (tryb Sfera) |
 
 Panel w goglach wisi kilka centymetrów nad lewym kontrolerem (kontroler go nie zasłania); wygląda jak przyrząd: ciemna płyta ze świecącą krawędzią,
 przyciski z ikonami pogrupowane w ramki, podświetlenie przy najechaniu. **Świecąca kropka pokazuje, gdzie celujesz**, a promień zmienia kolor nad panelem. Siedem zakładek (Montaż i Pakiet AI — opis niżej):
-- **Narzędzia** – narzędzie (spust; jest tu też przycisk **Szkicownik**, który przełącza w tryb Szkicownika brył), chwytanie (grip) + „Grupuj zaznaczone / Rozgrupuj / Odznacz”, kolor, rozmiar, przekrój (Włącz / X / Y / Z / Odwróć / Tnij wszystko), zrzut, skala, resety.
+- **Narzędzia** – narzędzie (spust; jest tu też przycisk **Szkicownik**, który przełącza w tryb Szkicownika brył), chwytanie (grip) + „Grupuj zaznaczone / Rozgrupuj / Odznacz” + **Skok** (obrót i przesuw skokami), kolor, rozmiar, przekrój (Włącz / X / Y / Z / Odwróć / Tnij wszystko), zrzut, skala, resety.
 - **Widok** – **tło dookoła** (kafelki z podglądem: Bez tła, Szczyt góry, Kosmos, Niebo, Zachód słońca, Studio, Łąka o świcie, Planeta, „Z internetu ▸”, „Własne zdjęcie (Drive)”, „Obróć tło 45°”), **rozstrzelenie modelu** (− / + / Złóż), usuwanie rysunków / miar / komentarzy.
 - **Drzewo** – drzewo złożenia: kwadrat = pokaż/ukryj, kółko = półprzezroczysta, nazwa = wybierz część (świeci na pomarańczowo), „Pokaż wszystko”, „Tylko wybrana”, „Ukryj wybraną”.
 - **Manekin** – postać człowieka: dodaj (wzrost 5 / 50 / 95 centyl), pozycje nóg i rąk, zapamiętane pozycje, **„Wciel się”** (opis niżej).
@@ -78,7 +78,7 @@ Do gogli można wejść bez wczytanego modelu — panel otworzy się wtedy na za
 **Przekrój bez wybranych części:** Wskaż + spust na części → w okienku „Bez przekroju” — płaszczyzna jej nie tnie (np. wał w przeciętej obudowie).
 „Tnij wszystko” (karta Przekrój w panelu) przywraca cięcie wszystkich części. Na PC: przycisk „Bez przekroju” przy wybranej części, w panelu „Przekrój” — „Tnij wszystkie części”.
 
-**Grupy — sferą (części i rysunki):** tryb chwytania „Sfera”, ustaw wielkość (lewa gałka albo − / +), złap gripem kilka elementów naraz
+**Grupy — sferą (części i rysunki):** tryb chwytania „Sfera”, ustaw wielkość (**prawa albo lewa gałka** ↑↓ — sfera na chwilę jaśnieje, co 1 cm lekka wibracja; albo − / +), złap gripem kilka elementów naraz
 i **trzymając wciśnij gałkę** (kliknij drążek kciukiem) — złapane części i rysunki stają się jedną grupą (wibracja). Drugie wciśnięcie gałki przy
 trzymanej grupie ją rozbija. Można też puścić — złapane elementy zostają zaznaczone (pomarańczowe) — i w panelu wybrać „Grupuj zaznaczone”.
 Grupa zachowuje się jak jeden przedmiot: grip na dowolnym jej elemencie (także rysunku) chwyta całość, prawy spust kopiuje całość (B cofa jednym naciśnięciem).
@@ -139,9 +139,20 @@ przy prawej ręce (PC: w punkcie, na który patrzy kamera), w skali modelu, w dr
 grip go chwyta, dwie ręce tylko obracają (bez powiększania), spust przy trzymaniu = kopia, B cofa. „Ukryj wstawione” chowa wszystkie.
 Modele są uproszczone (gwint = gładki walec), wymiary z tabel DIN; przy „Zapisz STEP” elementy Montażu są pomijane.
 
-**Podłoga i przyklejanie:** zakładka Widok → „Podłoga: widać / ukryta” (płaszczyzna na wysokości podłogi; w goglach = prawdziwa podłoga)
-i „Przyklejanie: TAK / NIE”. Przy włączonym przyklejaniu trzymany model albo część, zbliżona do podłogi na 2 cm, dosuwa się do niej
-i nie wchodzi pod nią (lekko się przykleja); przy dotknięciu kontroler wibruje, a podłoga mignie. Podniesienie wyżej odkleja. Na PC: dwa pola w sekcji „Widok”.
+**Podłoga złożenia i klejenie:** złożenie ma **własną podłogę** (niebieska półprzezroczysta płyta z kratką i ramką) — to NIE jest podłoga pokoju.
+Leży pod modelem (na wysokości najniższego punktu części) i jest „częścią układu”: gdy chwytasz, obracasz albo skalujesz cały model, podłoga
+obraca się i przesuwa razem z nim. Zakładka Widok → karta „Podłoga złożenia”: **Podłoga: widać / ukryta**, **Klejenie: TAK / NIE**,
+**Pod model** (podłoga na spód modelu) albo **Zero CAD** (podłoga na poziomie 0 z SolidWorksa). Rozmiar i kratka (1 cm … 5 m) dobierają się same do modelu.
+**Klejenie:** trzymaną część (albo grupę) zbliżasz do podłogi — gdy jej spód jest bliżej niż 2 cm (nad albo pod podłogą), część dosuwa się
+i stoi równo na podłodze; przy pierwszym dotknięciu kontroler wibruje, a podłoga mignie. Podniesienie wyżej niż 2 cm odkleja, a mocne
+pchnięcie w dół przechodzi przez podłogę (gdy chcesz coś schować pod nią). Część, która już na starcie leży blisko podłogi, ale jej nie dotyka
+(np. na cienkiej płycie), nie skacze przy chwycie — klejenie włącza się dopiero, gdy raz wyjdziesz ze strefy 2 cm. Na PC: pola i przyciski w sekcji „Widok”.
+Położenie podłogi zapisuje się w projekcie .cadvr.
+
+**Skok (obrót i przesuw skokami, jak w Szkicowniku):** zakładka Narzędzia → karta Chwytanie → **„Skok: TAK”**. Trzymana część (albo grupa)
+obraca się wtedy co **Kąt** (5° / 15° / 45° / 90° — kolejne kliknięcia zmieniają) i przesuwa po siatce co **Siatka** (wył. / 1 / 5 / 10 / 50 / 100 mm,
+liczone względem miejsca chwytu, w osiach modelu). Mały ruch ręki (mniej niż pół kroku) nie zmienia nic, przy każdym przeskoku lekka wibracja.
+Skala dwiema rękami skacze co 5 %. Działa w goglach na części i grupy (cały model obraca się płynnie). Kliknięcie „Kąt” albo „Siatka” od razu włącza skok.
 
 **Szkic 2D na kartce:** narzędzie **Szkic 2D** (zakładka Narzędzia). Wybierz rozmiar (A3 / A2 / A1) i ustawienie
 (pionowo do Ciebie / poziomo jak stół / jak kontroler), spust = kartka staje przy rysiku; celujesz promieniem w część = kartka kładzie się na jej ścianie.
@@ -223,7 +234,7 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): nazwy i opisy grup oraz opisy części dla pakietu AI, dyktowanie od razu w goglach (koniec po ciszy); projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze), podłoga z przyklejaniem; pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.5 (w toku): nazwy i opisy grup oraz opisy części dla pakietu AI, dyktowanie od razu w goglach (koniec po ciszy); projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); podłoga złożenia obracająca się z modelem (z klejeniem części), skok obrotu i przesuwu przy chwytaniu części, wielkość sfery prawą gałką; zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze); pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -331,7 +342,7 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (243 sprawdzenia, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż z podłogą, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (243 sprawdzenia, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż, podłoga złożenia, skok i sfera, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 
