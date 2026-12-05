@@ -177,8 +177,9 @@
     </div>
     <div class="small" id="bgInfo"></div>
     <label class="row"><input type="checkbox" id="holoBox"> Tryb hologramu (części świecą, projektor pod modelem)</label>
-    <label class="row"><input type="checkbox" id="podlogaBox"> Podłoga (płaszczyzna na wysokości podłogi)</label>
-    <label class="row"><input type="checkbox" id="przyklejBox"> Przyklejanie do podłogi (w goglach: trzymany model / część dosuwa się i wibruje)</label>
+    <label class="row"><input type="checkbox" id="podlogaBox"> Podłoga złożenia (pod modelem, obraca się razem z nim)</label>
+    <div class="row"><button id="podlogaDol">Podłoga pod model</button><button id="podlogaZero">Podłoga w zerze CAD</button></div>
+    <label class="row"><input type="checkbox" id="przyklejBox"> Klejenie części do podłogi złożenia (w goglach: trzymana część dosuwa się i wibruje)</label>
     <p class="small" style="margin-bottom:2px">Rozstrzelenie modelu (części odsuwają się od środka):</p>
     <input type="range" id="explode" min="0" max="200" value="0" step="5">
   </details>
@@ -347,11 +348,18 @@ const CONFIG = {
   ROZSTRZEL_KROK: 0.1,         // rozstrzelenie modelu: części odsuwają się od środka o tyle × swoja odległość od środka (na klik)
   ROZSTRZEL_MAX: 2,
   MONTAZ_GRUPA: 'Montaż',      // gałąź drzewa z elementami z zakładki Montaż (śruby, narzędzia)
-  // Podłoga (płaszczyzna na wysokości podłogi pokoju) i przyklejanie trzymanego modelu / części
-  PODLOGA_Y: 0,                // wysokość podłogi w świecie (m); w goglach 0 = prawdziwa podłoga
-  PODLOGA_ROZMIAR_M: 12,
-  PODLOGA_KOLOR: 0x3b8fd8, PODLOGA_KRYCIE: 0.14, PODLOGA_SIATKA_M: 0.5,
-  PRZYKLEJ_M: 0.02,            // trzymany model / część bliżej niż tyle nad podłogą — dosuwa się do niej (i nie wchodzi pod nią)
+  // Podłoga ZŁOŻENIA: płaszczyzna w układzie modelu (przesuwa się, obraca i skaluje razem z modelem), prostopadła do osi „Góra”
+  PODLOGA_KOLOR: 0x3b8fd8, PODLOGA_KRYCIE: 0.16,
+  PODLOGA_ZAPAS: 1.6,          // podłoga = tyle × większy wymiar modelu (w poziomie)
+  PODLOGA_MIN_M: 0.3,          // ale nie mniej niż tyle (m w układzie CAD)
+  PODLOGA_SIATKI_M: [0.01, 0.05, 0.1, 0.5, 1, 5],   // krok siatki na podłodze — najmniejszy, przy którym linii jest nie więcej niż…
+  PODLOGA_MAX_LINII: 40,
+  PRZYKLEJ_M: 0.02,            // trzymana część bliżej podłogi niż tyle (m przed oczami, nad albo pod) — przykleja się do niej
+                               // (część chwycona już w tej strefie, ale nie na podłodze — np. na cienkiej płycie — klei się dopiero, gdy raz z niej wyjdzie)
+  // Skokowy obrót / przesuw trzymanych części (jak w Szkicowniku): panel Narzędzia → karta Chwytanie
+  SKOK_KATY_DEG: [5, 15, 45, 90],          // „Kąt”: obrót co tyle stopni względem osi modelu
+  SKOK_SIATKI_MM: [0, 1, 5, 10, 50, 100],  // „Siatka”: przesuw wzdłuż osi modelu co tyle mm (0 = bez skoku)
+  SKOK_SKALA_KROK: 0.05,                   // dwie ręce: skala części co tyle
   STL_M_NA_JEDNOSTKE: 0.001,   // STL nie zapisuje jednostek: 1 jednostka pliku = 1 mm
   SZKIC_GRUPA: 'Szkicownik',   // gałąź drzewa z bryłami zatwierdzonymi w Szkicowniku
   ZAPIS_NAZWA_ZLOZENIA: 'Zlozenie', // nazwa złożenia w zapisanym STEP, gdy wczytano kilka plików
@@ -480,7 +488,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'projNazwa', 'btnProjZapisz', 'btnProjDrive', 'projFile', 'autoBox', 'autoText', 'autoPrzywroc', 'autoOdrzuc', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'projNazwa', 'btnProjZapisz', 'btnProjDrive', 'projFile', 'autoBox', 'autoText', 'autoPrzywroc', 'autoOdrzuc', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'podlogaDol', 'podlogaZero', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -526,7 +534,8 @@ let pendingXR = null;                         // przełączanie VR ↔ AR z menu
 
 // Ustawienia zapamiętywane w przeglądarce (nie trafiają do repozytorium)
 const SETTINGS_KEY = 'cad-vr-viewer-ustawienia';
-const settings = Object.assign({ clientId: '', geminiKey: '', geminiModel: '', autoUpload: true, project: null, tlo: '', tloObrot: 0, podloga: true, przyklejanie: false },
+const settings = Object.assign({ clientId: '', geminiKey: '', geminiModel: '', autoUpload: true, project: null, tlo: '', tloObrot: 0, podloga: true,
+                                  przyklejZl: true, skok: { wl: false, kat: 15, siatka: 10 } },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })());
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* tryb prywatny */ } }
 const clientId = () => settings.clientId || CONFIG.GOOGLE_CLIENT_ID;
@@ -887,6 +896,7 @@ function odswiezRozmiar() {
   for (const p of parts) box.union(new THREE.Box3().setFromObject(p.mesh).applyMatrix4(inv));
   if (!box.isEmpty()) box.getSize(modelSize);
   visibleCache = null;
+  odswiezPodloge(false);
   renderLoadStatus();
 }
 
@@ -904,6 +914,7 @@ function zapewnijCadRoot() {
   modelName = CONFIG.SZKIC_GRUPA;
   loadInfo = { name: CONFIG.SZKIC_GRUPA, secs: '0', stats: { parts: 0, tris: 0 } };
   cadRoot.rotation.set(ui.upAxis.value === 'Z' ? -Math.PI / 2 : 0, 0, 0);
+  odswiezPodloge(true);
   return true;
 }
 
@@ -922,6 +933,7 @@ function applyUpAxis() {
   offsetGroup.position.copy(box.getCenter(new THREE.Vector3())).negate();
   placeModel(placementMode);
   fitDesktopCamera();
+  odswiezPodloge(true);
   renderLoadStatus();
 }
 
@@ -1011,6 +1023,7 @@ function clearModel() {
   strokes = []; measures = []; notes = []; undoStack = []; visibleCache = null;
   grupyCzesci = []; grupyRozwiazane.clear(); S.wiele = false;
   rozstrzel.f = 0; syncRozstrzelUI();
+  podlogaStan.mesh = null; podlogaStan.h = null; podlogaStan.tryb = 'dol';   // podłoga odchodzi razem z cadRoot
   zamknijOkno();
   holo.materialy.clear();
   closeNoteEditor(false);
@@ -2395,37 +2408,41 @@ function layoutPalette() {
     row(152, 124, [T('wskaz'), T('rysuj'), { ...T('szkic2d'), icon: 'kartka', flex: 1.1 }, T('belka'), T('gumka'), T('miarka')], IN0, IN1);
     row(290, 124, [T('kolor'), T('komentarz'), T('przekroj'), { id: 'tryb:szkicownik', text: 'Szkicownik', icon: 'szkicownik', flex: 1.15 },
                    { id: 'undo', text: 'Cofnij (B)', icon: 'cofnij' }], IN0, IN1);
-    card(444, 246, 'Chwytanie — grip (części, grupy i rysunki)');
-    row(484, 100, [{ id: 'grab:czesc', text: GRABS.czesc, icon: 'czesc', active: S.grabMode === 'czesc' },
+    card(444, 316, 'Chwytanie — grip (części, grupy i rysunki)' + (S.grabMode === 'grupa' ? ' · gałka = sfera' : ''));
+    row(484, 96, [{ id: 'grab:czesc', text: GRABS.czesc, icon: 'czesc', active: S.grabMode === 'czesc' },
                    { id: 'grab:grupa', text: 'Sfera ' + fmtLen(S.sphere), icon: 'grupa', active: S.grabMode === 'grupa', flex: 1.2 },
                    { id: 'grab:model', text: GRABS.model, icon: 'model', active: S.grabMode === 'model' },
                    { id: 'sphere:-', text: '', icon: 'minus', disabled: S.grabMode !== 'grupa', flex: 0.45 },
                    { id: 'sphere:+', text: '', icon: 'plus', disabled: S.grabMode !== 'grupa', flex: 0.45 }], IN0, IN1);
     const zazn = selectedMeshes.filter(obiektGrupy).length;
-    row(598, 76, [{ id: 'grp:grupuj', text: `Grupuj zaznaczone (${zazn})`, icon: 'grupuj', disabled: zazn < 2, flex: 1.5 },
+    row(592, 72, [{ id: 'grp:grupuj', text: `Grupuj zaznaczone (${zazn})`, icon: 'grupuj', disabled: zazn < 2, flex: 1.5 },
                   { id: 'grp:rozgrupuj', text: 'Rozgrupuj', icon: 'rozgrupuj', disabled: !selectedMeshes.some((m) => obiektGrupy(m) && obiektGrupy(m).grupa) },
                   { id: 'grp:odznacz', text: 'Odznacz', icon: 'anuluj', disabled: !selectedMeshes.length, flex: 0.9 }], IN0, IN1);
-    card(704, 236, S.tool === 'przekroj' ? 'Przekrój — prawa gałka przesuwa płaszczyznę'
+    const skt = skokTekst();
+    row(676, 72, [{ id: 'skok:wl', text: settings.skok.wl ? 'Skok: TAK' : 'Skok: NIE', icon: 'obrot', active: settings.skok.wl, flex: 1.1 },
+                  { id: 'skok:kat', text: skt.kat, disabled: !settings.skok.wl, flex: 0.9 },
+                  { id: 'skok:siatka', text: skt.siatka, disabled: !settings.skok.wl, flex: 1.1 }], IN0, IN1);
+    card(774, 220, S.tool === 'przekroj' ? 'Przekrój — prawa gałka przesuwa płaszczyznę'
       : S.tool === 'belka' ? (S.belka.ksztalt === 'okrag' ? 'Belka okrągła — prawa gałka: średnica' : 'Belka — prawa gałka: bok a, lewa: bok b')
       : 'Kolor i grubość — prawa gałka');
     if (S.tool === 'przekroj') {
       const nb = ileBezPrzekroju();
-      row(744, 84, [{ id: 'sec:toggle', text: section.on ? 'Wyłącz' : 'Włącz', flex: 1.2 },
+      row(812, 80, [{ id: 'sec:toggle', text: section.on ? 'Wyłącz' : 'Włącz', flex: 1.2 },
         ...['X', 'Y', 'Z'].map((ax) => ({ id: 'sec:' + ax, text: ax, active: section.on && section.axis === ax, flex: 0.6 })),
         { id: 'sec:flip', text: 'Odwróć', flex: 1.1 }, { id: 'sec:wszystkie', text: nb ? `Tnij wszystko (${nb})` : 'Tnie wszystko', disabled: !nb, flex: 1.7 }], IN0, IN1);
-    } else row(744, 84, CONFIG.COLORS.map((color, i) => ({ id: 'color:' + i, kind: 'swatch', color, active: S.colorIdx === i })), IN0, IN1);
+    } else row(812, 80, CONFIG.COLORS.map((color, i) => ({ id: 'color:' + i, kind: 'swatch', color, active: S.colorIdx === i })), IN0, IN1);
     if (S.tool === 'belka') {
       const okr = S.belka.ksztalt === 'okrag';
-      row(840, 84, [{ id: 'belka:prostokat', text: 'Prostokąt', icon: 'prostokat', active: !okr, flex: 1.6 },
+      row(902, 80, [{ id: 'belka:prostokat', text: 'Prostokąt', icon: 'prostokat', active: !okr, flex: 1.6 },
                     { id: 'belka:okrag', text: 'Okrąg', icon: 'okrag', active: okr, flex: 1.25 },
                     { id: 'size:-', text: okr ? 'Ø−' : 'a−', flex: 0.5 }, { id: 'size:+', text: okr ? 'Ø+' : 'a+', flex: 0.5 },
                     { id: 'belka:b-', text: 'b−', disabled: okr, flex: 0.5 }, { id: 'belka:b+', text: 'b+', disabled: okr, flex: 0.5 },
                     { id: 'sizeinfo', kind: 'info', text: okr ? `Ø ${fmtMm(S.belka.d)}` : `${fmtMm(S.belka.a)} × ${fmtMm(S.belka.b)}`, align: 'center', flex: 1.2 }], IN0, IN1);
     } else
-    row(840, 84, [{ id: 'size:-', text: '', icon: 'minus', flex: 0.6 }, { id: 'sizeinfo', kind: 'info', text: sizeText(), align: 'center', flex: 2 },
+    row(902, 80, [{ id: 'size:-', text: '', icon: 'minus', flex: 0.6 }, { id: 'sizeinfo', kind: 'info', text: sizeText(), align: 'center', flex: 2 },
                   { id: 'size:+', text: '', icon: 'plus', flex: 0.6 }], IN0, IN1);
-    card(954, 158, 'Widok (tło, rozstrzelenie, porządki: zakładka Widok)');
-    row(994, 100, [{ id: 'shot', text: 'Zrzut (A)', icon: 'zrzut' }, { id: 'place', text: placementMode === 'stol' ? 'Skala 1:1' : 'Na stół', icon: 'skala' },
+    card(1008, 146, 'Widok (tło, podłoga, rozstrzelenie: zakładka Widok)');
+    row(1046, 92, [{ id: 'shot', text: 'Zrzut (A)', icon: 'zrzut' }, { id: 'place', text: placementMode === 'stol' ? 'Skala 1:1' : 'Na stół', icon: 'skala' },
                    { id: 'reset:parts', text: 'Reset części', icon: 'reset' }, { id: 'reset:colors', text: 'Reset kolorów', icon: 'kolor' }], IN0, IN1);
   } else if (pal.page === 'widok' && pal.widokView === 'net') {
     info(116, 'Tła z internetu (Poly Haven, licencja CC0)', 48, 'left', '#ffb15c');
@@ -2446,9 +2463,11 @@ function layoutPalette() {
                   { id: 'roz:+', text: '', icon: 'plus', disabled: rozstrzel.f >= CONFIG.ROZSTRZEL_MAX, flex: 0.55 },
                   { id: 'roz:0', text: 'Złóż', icon: 'reset', disabled: rozstrzel.f <= 0, flex: 0.9 },
                   { id: 'holo', text: 'Hologram', icon: 'hologram', active: holo.wl, flex: 1.2 }], IN0, IN1);
-    card(916, 216, 'Podłoga i porządki');
-    row(952, 84, [{ id: 'podloga:widok', text: 'Podłoga: ' + (settings.podloga ? 'widać' : 'ukryta'), icon: 'model', active: settings.podloga },
-                  { id: 'podloga:przyklej', text: 'Przyklejanie: ' + (settings.przyklejanie ? 'TAK' : 'NIE'), icon: 'grupuj', active: settings.przyklejanie }], IN0, IN1);
+    card(916, 216, 'Podłoga złożenia (obraca się z modelem) i porządki');
+    row(952, 84, [{ id: 'podloga:widok', text: settings.podloga ? 'Podłoga: widać' : 'Podłoga: ukryta', icon: 'model', active: settings.podloga, flex: 1.2 },
+                  { id: 'podloga:przyklej', text: 'Klejenie: ' + (settings.przyklejZl ? 'TAK' : 'NIE'), icon: 'grupuj', active: settings.przyklejZl, flex: 1.1 },
+                  { id: 'podloga:dol', text: 'Pod model', active: !!podlogaStan.mesh && podlogaStan.tryb === 'dol', disabled: !cadRoot, flex: 0.9 },
+                  { id: 'podloga:zero', text: 'Zero CAD', active: !!podlogaStan.mesh && podlogaStan.tryb === 'zero', disabled: !cadRoot, flex: 0.9 }], IN0, IN1);
     row(1046, 74, [{ id: 'clear:strokes', text: 'Usuń rysunki', icon: 'usun' }, { id: 'clear:measures', text: 'Usuń miary', icon: 'usun' },
                    { id: 'clear:notes', text: 'Usuń komentarze', icon: 'usun' }], IN0, IN1);
   } else if (pal.page === 'szkic2d') {
@@ -2855,7 +2874,11 @@ function paletteAction(id) {
   else if (k === 'mk') akcjaManekina(v);
   else if (k === 'pk') akcjaPakietu(v);
   else if (k === 'mt') akcjaMontazu(v);
-  else if (k === 'podloga') { if (v === 'widok') ustawPodloge(!settings.podloga); else { settings.przyklejanie = !settings.przyklejanie; saveSettings(); syncPodlogaUI(); say(settings.przyklejanie ? 'Przyklejanie do podłogi włączone' : 'Przyklejanie wyłączone'); } }
+  else if (k === 'podloga') {
+    if (v === 'widok') ustawPodloge(!settings.podloga);
+    else if (v === 'dol' || v === 'zero') ustawWysokoscPodlogi(v);
+    else { settings.przyklejZl = !settings.przyklejZl; saveSettings(); syncPodlogaUI(); say(settings.przyklejZl ? 'Klejenie części do podłogi złożenia włączone' : 'Klejenie do podłogi wyłączone'); }
+  }
   else if (k === 'widok') { pal.widokView = v; pal.listScroll = 0; }
   else if (k === 'tlo') ustawTlo(v);
   else if (k === 'tlonet') ustawTlo('net:' + v);
@@ -2868,6 +2891,7 @@ function paletteAction(id) {
   else if (k === 'roz') { if (v === '0') ustawRozstrzelenie(0); else ustawRozstrzelenie(rozstrzel.f + (v === '+' ? 1 : -1) * CONFIG.ROZSTRZEL_KROK); say(rozstrzelTekst()); }
   else if (k === 'grab') { S.grabMode = v; say('Chwytanie: ' + GRABS[v]); }
   else if (k === 'sphere') S.sphere = clamp(S.sphere * (v === '+' ? 1.25 : 0.8), CONFIG.SPHERE_MIN, CONFIG.SPHERE_MAX);
+  else if (k === 'skok') akcjaSkoku(v);
   else if (k === 'color') S.colorIdx = Number(v);
   else if (k === 'size') adjustToolSize(v === '+' ? 1.25 : 0.8, true);
   else if (k === 'belka') {
@@ -2957,6 +2981,15 @@ function paletteAction(id) {
     else if (v === 'system') openSystemKeyboard();
     else editKey(v);
   }
+}
+
+// narzędzia, którym prawa gałka coś ustawia (grubość, przekrój, belka) — przy nich gałka NIE zmienia sfery
+const GALKA_NARZEDZIA = new Set(['rysuj', 'gumka', 'przekroj', 'belka']);
+function zmienSfere(f, c) {
+  const przed = S.sphere;
+  S.sphere = clamp(S.sphere * f, CONFIG.SPHERE_MIN, CONFIG.SPHERE_MAX);
+  if (c && Math.floor(przed * 100) !== Math.floor(S.sphere * 100)) pulse(c, 0.08, 6);   // „ząbek” co 1 cm
+  for (const k of controllers) k.userData.sferaZmiana = performance.now();
 }
 
 function adjustToolSize(f, button) {
@@ -3192,6 +3225,13 @@ function beginHold(c) {
   target.c0inv = c.matrixWorld.clone().invert();
   c.userData.held = target;
   pulse(c, target.kind === 'parts' ? 0.5 : 0.25, 30);
+  if (target.kind === 'parts') {                 // kilka elementów w ręce → podpowiedź: gałka = grupa / rozgrupuj
+    const el = [...new Set(target.meshes.map(obiektGrupy).filter(Boolean))];
+    const g = el.length && el[0].grupa;
+    const jedna = g && el.every((q) => q.grupa === g) && elementyGrupy(g).length === el.length;
+    if (el.length > 1) say(jedna ? `Trzymasz grupę „${(grupyCzesci.find((x) => x.id === g) || {}).nazwa}” — wciśnij gałkę = rozgrupuj`
+                                 : `Trzymasz ${opisElementow(el)} — wciśnij gałkę = zgrupuj`);
+  }
 }
 
 function endHold(c) {
@@ -3229,6 +3269,8 @@ function releaseAll() {
 function applyDelta(t, D) {                   // D: przekształcenie w świecie od chwili chwycenia
   if (t.kind === 'model') {
     _mA.multiplyMatrices(D, t.w0[0]).decompose(pivot.position, pivot.quaternion, pivot.scale);
+  } else if (settings.skok && settings.skok.wl && cadRoot && t.meshes.length) {
+    zastosujSkok(t, D);
   } else {
     t.meshes.forEach((m, i) => {
       _mA.multiplyMatrices(D, t.w0[i]);
@@ -3239,6 +3281,76 @@ function applyDelta(t, D) {                   // D: przekształcenie w świecie 
 }
 
 const czyStaly = (m) => !!(m.userData.part && m.userData.part.zr && m.userData.part.zr.typ === 'montaz');
+
+// ----------------------------------------------------------------------------
+// SKOKOWY OBRÓT / PRZESUW trzymanych części (jak w Szkicowniku), w układzie MODELU (osie CAD):
+// obrót: dopóki mniej niż pół kroku od położenia startowego — bez zmiany, potem kąty (X, Y, Z) zaokrąglone do „Kąt”;
+// obrót wokół środka części (nie wokół zera CAD); przesuw środka względem startu co „Siatka” mm wzdłuż osi; skala co SKOK_SKALA_KROK.
+// Pierwsza część (prowadząca) jest przyciągana, reszta trzymanych podąża sztywno.
+// ----------------------------------------------------------------------------
+const _skQ = new THREE.Quaternion(), _skQ0 = new THREE.Quaternion(), _skP = new THREE.Vector3(), _skS = new THREE.Vector3(), _skE = new THREE.Euler();
+function srodekGeometrii(m) {                   // środek ramki siatki w jej własnym układzie (dla rysunku: zero)
+  if (!m.geometry) return new THREE.Vector3();
+  if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+  return m.geometry.boundingBox.getCenter(new THREE.Vector3());
+}
+const skokTekst = () => {
+  const sk = settings.skok;
+  return { kat: `Kąt ${sk.kat}°`, siatka: sk.siatka ? `Siatka ${sk.siatka} mm` : 'Siatka: wył.' };
+};
+function zastosujSkok(t, D) {
+  const sk = settings.skok, DEG = Math.PI / 180;
+  cadRoot.updateMatrixWorld(true);
+  const cw = cadRoot.matrixWorld, ci = new THREE.Matrix4().copy(cw).invert();
+  const iL = Math.max(0, t.meshes.findIndex((m) => m.userData.part));
+  if (!t.skok || t.skok.w0 !== t.w0[iL]) {       // start (po chwycie albo po dołączeniu drugiej ręki)
+    const L0 = new THREE.Matrix4().multiplyMatrices(ci, t.w0[iL]);
+    const c = srodekGeometrii(t.meshes[iL]);
+    t.skok = { w0: t.w0[iL], L0, c, c0: c.clone().applyMatrix4(L0), klucz: '' };
+  }
+  const L = t.meshes.map((m, i) => new THREE.Matrix4().multiplyMatrices(ci, new THREE.Matrix4().multiplyMatrices(D, t.w0[i])));
+  const Ll = L[iL];
+  Ll.decompose(_skP, _skQ, _skS);
+  t.skok.L0.decompose(new THREE.Vector3(), _skQ0, new THREE.Vector3());
+  const s0 = new THREE.Vector3().setFromMatrixScale(t.skok.L0).x;
+  // obrót
+  const k = sk.kat * DEG;
+  let qS;
+  if (_skQ.angleTo(_skQ0) < k / 2) qS = _skQ0.clone();
+  else { _skE.setFromQuaternion(_skQ, 'XYZ'); qS = new THREE.Quaternion().setFromEuler(new THREE.Euler(...[_skE.x, _skE.y, _skE.z].map((a) => Math.round(a / k) * k), 'XYZ')); }
+  // skala (dwie ręce)
+  const s = (_skS.x + _skS.y + _skS.z) / 3;
+  const sS = Math.abs(s / s0 - 1) < 0.01 ? s0 : Math.max(CONFIG.SKOK_SKALA_KROK, Math.round(s / CONFIG.SKOK_SKALA_KROK) * CONFIG.SKOK_SKALA_KROK);
+  // przesuw środka części
+  const cNow = t.skok.c.clone().applyMatrix4(Ll);
+  const g = sk.siatka / 1000;
+  const cS = g ? new THREE.Vector3(...['x', 'y', 'z'].map((a) => t.skok.c0[a] + Math.round((cNow[a] - t.skok.c0[a]) / g) * g)) : cNow;
+  const pS = cS.clone().sub(t.skok.c.clone().multiplyScalar(sS).applyQuaternion(qS));
+  const T = new THREE.Matrix4().compose(pS, qS, new THREE.Vector3(sS, sS, sS));
+  const C = T.multiply(Ll.clone().invert());       // poprawka (układ modelu) dla wszystkich trzymanych
+  t.meshes.forEach((m, i) => {
+    _mA.multiplyMatrices(cw, C.clone().multiply(L[i]));
+    _mA.premultiply(_mP.copy(m.parent.matrixWorld).invert());
+    _mA.decompose(m.position, m.quaternion, m.scale);
+    m.updateMatrixWorld(true);
+  });
+  // „ząbek” w ręce przy każdym przeskoku
+  const klucz = [qS.x, qS.y, qS.z, qS.w, cS.x, cS.y, cS.z, sS].map((v) => Math.round(v * 1e4)).join(',');
+  if (klucz !== t.skok.klucz) {
+    if (t.skok.klucz) controllers.forEach((c) => { if (c.userData.held === t) pulse(c, 0.15, 8); });
+    t.skok.klucz = klucz; t.skok.ile = (t.skok.ile || 0) + 1;
+  }
+}
+function akcjaSkoku(v) {
+  const sk = settings.skok;
+  if (v === 'wl') sk.wl = !sk.wl;
+  else if (v === 'kat') { const L = CONFIG.SKOK_KATY_DEG; sk.kat = L[(L.indexOf(sk.kat) + 1) % L.length]; sk.wl = true; }
+  else if (v === 'siatka') { const L = CONFIG.SKOK_SIATKI_MM; sk.siatka = L[(L.indexOf(sk.siatka) + 1) % L.length]; sk.wl = true; }
+  saveSettings();
+  const t = skokTekst();
+  say(sk.wl ? `Skok: obrót co ${sk.kat}°, ${sk.siatka ? 'przesuw co ' + sk.siatka + ' mm' : 'przesuw płynnie'}` : 'Skok wyłączony — części ruszają się płynnie');
+  return t;
+}
 
 function updateHolds() {
   for (const c of controllers) {                // manekin: każda ręka osobno (dwie ręce = dwa uchwyty naraz)
@@ -3434,7 +3546,7 @@ function updateCursor(c) {
   }
   u.grabSphere.visible = S.grabMode !== 'model' && !!cadRoot && !u.held;
   u.grabSphere.scale.setScalar(S.grabMode === 'czesc' ? CONFIG.PART_GRAB_RADIUS : S.sphere);
-  u.grabSphere.material.opacity = u.grabHover.length ? 0.28 : 0.1;
+  u.grabSphere.material.opacity = u.grabHover.length ? 0.28 : performance.now() - (u.sferaZmiana || 0) < 600 ? 0.24 : 0.1;   // zmiana gałką = wyraźniej
 }
 
 // ============================================================================
@@ -3464,14 +3576,15 @@ function handleXRInput(dt) {
       } else say('Trzymaj gripem kilka elementów (np. sferą) i wciśnij gałkę — zrobi się z nich grupa');
     }
 
-    // Gałki: prawa = rozmiar narzędzia / skala modelu, lewa = sfera chwytu
+    // Gałki: prawa = rozmiar narzędzia / skala modelu (w trybie Sfera: promień sfery), lewa = sfera chwytu
     if (gp && gp.axes.length >= 4) {
       const y = gp.axes[3];
       if (Math.abs(y) > CONFIG.STICK_DEADZONE) {
         const f = Math.exp(-y * CONFIG.SIZE_SPEED * dt);
-        if (main) adjustToolSize(f);
-        else if (S.tool === 'belka' && S.belka.ksztalt === 'prostokat') zmienBelke('b', f);
-        else if (S.grabMode === 'grupa') S.sphere = clamp(S.sphere * f, CONFIG.SPHERE_MIN, CONFIG.SPHERE_MAX);
+        const sferaPrawa = S.grabMode === 'grupa' && !GALKA_NARZEDZIA.has(S.tool);
+        if (main && !sferaPrawa) adjustToolSize(f);
+        else if (!main && S.tool === 'belka' && S.belka.ksztalt === 'prostokat') zmienBelke('b', f);
+        else if (S.grabMode === 'grupa') zmienSfere(f, c);
       }
     }
 
@@ -3713,7 +3826,7 @@ async function renderujObraz(cam, W, H, opcje = {}) {
     grips.forEach(hide);
   }
   manekiny.forEach((m) => hide(m.znacznik));
-  if (opcje.ukryjSiatke) hide(grid);
+  if (opcje.ukryjSiatke) { hide(grid); hide(podlogaStan.mesh); }
   const bg = scene.background;
   if (opcje.tlo !== undefined) scene.background = new THREE.Color(opcje.tlo);
   else if (!bg) scene.background = new THREE.Color(CONFIG.BG_VR);   // AR: obrazu z kamer gogli nie da się zapisać
@@ -4335,7 +4448,9 @@ function setupUI() {
   syncMontazUI();
   // Podłoga
   ui.podlogaBox.addEventListener('change', () => ustawPodloge(ui.podlogaBox.checked));
-  ui.przyklejBox.addEventListener('change', () => { settings.przyklejanie = ui.przyklejBox.checked; saveSettings(); });
+  ui.przyklejBox.addEventListener('change', () => { settings.przyklejZl = ui.przyklejBox.checked; saveSettings(); });
+  ui.podlogaDol.addEventListener('click', () => ustawWysokoscPodlogi('dol'));
+  ui.podlogaZero.addEventListener('click', () => ustawWysokoscPodlogi('zero'));
   ustawPodloge(!!settings.podloga, true);
   // Pakiet dla AI
   ui.pkStart.addEventListener('click', () => akcjaPakietu('start'));
@@ -5529,82 +5644,131 @@ function syncMontazUI() {
 }
 
 // ============================================================================
-// PODŁOGA: płaszczyzna na wysokości podłogi (w goglach = prawdziwa podłoga) i przyklejanie trzymanego modelu / części
+// PODŁOGA ZŁOŻENIA: płaszczyzna w układzie modelu (dziecko cadRoot) — przesuwa się, obraca i skaluje razem z modelem.
+// Prostopadła do osi „Góra” (Y albo Z w pliku CAD), domyślnie pod najniższym punktem modelu („Pod model”) albo w zerze układu.
+// Trzymana część zbliżona do podłogi (nad albo pod, bliżej niż PRZYKLEJ_M przed oczami) przykleja się do niej + wibracja.
 // ============================================================================
-const podlogaStan = { mesh: null, styk: 0, przyklejen: 0 };
+const podlogaStan = { mesh: null, h: null, tryb: 'dol', siatka: 0, rozmiar: 0, styk: 0, przyklejen: 0 };
+
+// ramka widocznych części w układzie modelu (cadRoot, metry CAD)
+function ramkaModeluCad() {
+  const box = new THREE.Box3();
+  if (!cadRoot) return box;
+  cadRoot.updateMatrixWorld(true);
+  const ci = cadRoot.matrixWorld.clone().invert(), M = new THREE.Matrix4();
+  for (const p of parts) {
+    const m = p.mesh;
+    if (!isVisibleDeep(m)) continue;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.union(m.geometry.boundingBox.clone().applyMatrix4(M.multiplyMatrices(ci, m.matrixWorld)));
+  }
+  return box;
+}
+const skladowaGory = () => (ui.upAxis.value === 'Z' ? 'z' : 'y');
 
 function zbudujPodloge() {
+  if (podlogaStan.mesh) { podlogaStan.mesh.removeFromParent(); podlogaStan.mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); podlogaStan.mesh = null; }
+  if (!cadRoot) return null;
+  const box = ramkaModeluCad(), pusty = box.isEmpty();
+  if (pusty) box.set(new THREE.Vector3(-0.25, -0.25, -0.25), new THREE.Vector3(0.25, 0.25, 0.25));
+  const up = skladowaGory(), poz = ['x', 'y', 'z'].filter((a) => a !== up);
+  if (podlogaStan.h == null) podlogaStan.h = podlogaStan.tryb === 'zero' || pusty ? 0 : box.min[up];
+  const size = box.getSize(new THREE.Vector3()), sr = box.getCenter(new THREE.Vector3());
+  const R0 = Math.max(CONFIG.PODLOGA_MIN_M, Math.max(size[poz[0]], size[poz[1]]) * CONFIG.PODLOGA_ZAPAS);
+  const krok = CONFIG.PODLOGA_SIATKI_M.find((k) => R0 / k <= CONFIG.PODLOGA_MAX_LINII) || CONFIG.PODLOGA_SIATKI_M.at(-1);
+  const N = Math.max(2, Math.ceil(R0 / krok)), R = N * krok;
   const g = new THREE.Group();
-  g.name = 'Podłoga';
-  const R = CONFIG.PODLOGA_ROZMIAR_M;
+  g.name = 'Podłoga złożenia';
   const pl = new THREE.Mesh(new THREE.PlaneGeometry(R, R), new THREE.MeshBasicMaterial({ color: CONFIG.PODLOGA_KOLOR, transparent: true,
     opacity: CONFIG.PODLOGA_KRYCIE, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
-  pl.rotation.x = -Math.PI / 2;
+  pl.rotation.x = -Math.PI / 2;                  // płyta w płaszczyźnie XZ grupy (normalna = +Y grupy)
   pl.renderOrder = -1;
-  const siatka = new THREE.GridHelper(R, Math.round(R / CONFIG.PODLOGA_SIATKA_M), CONFIG.PODLOGA_KOLOR, CONFIG.PODLOGA_KOLOR);
-  siatka.material.transparent = true; siatka.material.opacity = 0.45; siatka.material.depthWrite = false;
-  siatka.position.y = 0.001;
-  g.add(pl, siatka);
-  g.position.y = CONFIG.PODLOGA_Y;
+  const siatka = new THREE.GridHelper(R, N, CONFIG.PODLOGA_KOLOR, CONFIG.PODLOGA_KOLOR);
+  siatka.material.transparent = true; siatka.material.opacity = 0.5; siatka.material.depthWrite = false;
+  const h2 = R / 2, ramka = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[-h2, -h2], [h2, -h2], [h2, h2], [-h2, h2]].map(([x, z]) => new THREE.Vector3(x, 0, z))),
+    new THREE.LineBasicMaterial({ color: 0x8fd0ff, transparent: true, opacity: 0.9 }));
+  g.add(pl, siatka, ramka);
+  if (up === 'z') g.rotation.x = Math.PI / 2;    // plik Z-up: normalna grupy +Y → +Z modelu
+  const c = new THREE.Vector3(); c[poz[0]] = sr[poz[0]]; c[poz[1]] = sr[poz[1]]; c[up] = podlogaStan.h;
+  g.position.copy(c);
   g.userData.plyta = pl;
-  scene.add(g);
+  g.visible = !!settings.podloga;
+  cadRoot.add(g);
+  podlogaStan.mesh = g; podlogaStan.siatka = krok; podlogaStan.rozmiar = R;
   return g;
 }
 
 function ustawPodloge(wl, cicho) {
   settings.podloga = wl; saveSettings();
-  if (wl && !podlogaStan.mesh) podlogaStan.mesh = zbudujPodloge();
+  if (wl && !podlogaStan.mesh) zbudujPodloge();
   if (podlogaStan.mesh) podlogaStan.mesh.visible = wl;
   if (grid && !(renderer.xr.isPresenting && xrMode === 'ar')) grid.visible = !wl && !scene.background;   // stara siatka tylko bez podłogi
   syncPodlogaUI();
-  if (!cicho) say(wl ? 'Podłoga widoczna (płaszczyzna na wysokości podłogi)' : 'Podłoga ukryta');
+  if (!cicho) say(wl ? (cadRoot ? 'Podłoga złożenia widoczna (obraca się razem z modelem)' : 'Podłoga pojawi się pod wczytanym modelem') : 'Podłoga ukryta');
+}
+
+// „Pod model” = pod najniższym punktem widocznych części, „Zero” = płaszczyzna przez zero układu CAD
+function ustawWysokoscPodlogi(tryb) {
+  podlogaStan.tryb = tryb; podlogaStan.h = null;
+  if (!cadRoot) return;
+  if (!settings.podloga) settings.podloga = true;
+  zbudujPodloge();
+  syncPodlogaUI();
+  say(tryb === 'zero' ? 'Podłoga w zerze układu CAD' : `Podłoga pod modelem (${fmtMm(podlogaStan.h * 1000)} mm od zera na osi ${ui.upAxis.value})`);
+}
+
+// nowy model / zmiana osi góry: podłoga od nowa (wysokość wg trybu); dołożony plik: tylko rozmiar
+function odswiezPodloge(nowaWysokosc) {
+  if (nowaWysokosc) podlogaStan.h = null;
+  if (cadRoot && (settings.podloga || podlogaStan.mesh)) zbudujPodloge();
 }
 
 function syncPodlogaUI() {
   if (!ui.podlogaBox) return;
   ui.podlogaBox.checked = !!settings.podloga;
-  ui.przyklejBox.checked = !!settings.przyklejanie;
+  ui.przyklejBox.checked = !!settings.przyklejZl;
 }
 
-// najniższy punkt (świat) — narożniki ramek siatek
-function najnizszyPunkt(meshes) {
-  let min = Infinity;
-  const v = new THREE.Vector3();
-  for (const m of meshes) {
-    const b = m.geometry.boundingBox || (m.geometry.computeBoundingBox(), m.geometry.boundingBox);
-    m.updateWorldMatrix(true, false);
-    for (let i = 0; i < 8; i++) {
-      v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(m.matrixWorld);
-      if (v.y < min) min = v.y;
-    }
-  }
-  return min;
-}
-
-// trzymany model / część: bliżej niż PRZYKLEJ_M nad podłogą → dosuwa się do niej, pod podłogę nie wchodzi; dotknięcie = wibracja
+// trzymana część / grupa: najniższy punkt (wzdłuż osi góry modelu) blisko podłogi → dosuwa się do niej; pierwszy styk = wibracja
 function przyklejDoPodlogi() {
-  if (!settings.przyklejanie || !renderer.xr.isPresenting) return;
-  const y0 = CONFIG.PODLOGA_Y;
+  if (!settings.przyklejZl || !settings.podloga || !renderer.xr.isPresenting || !cadRoot || !podlogaStan.mesh || podlogaStan.h == null) return;
   const cele = new Map();                         // cel → kontrolery, które go trzymają
-  for (const c of controllers) { const t = c.userData.held; if (t && (t.kind === 'model' || t.kind === 'parts')) cele.set(t, [...(cele.get(t) || []), c]); }
+  for (const c of controllers) { const t = c.userData.held; if (t && t.kind === 'parts') cele.set(t, [...(cele.get(t) || []), c]); }
+  if (!cele.size) return;
+  cadRoot.updateMatrixWorld(true);
+  const cw = cadRoot.matrixWorld, ci = cw.clone().invert(), up = skladowaGory();
+  const tol = CONFIG.PRZYKLEJ_M / cw.getMaxScaleOnAxis();           // tolerancja w metrach CAD (stała „przed oczami”)
+  const M = new THREE.Matrix4(), v = new THREE.Vector3();
   for (const [t, rece] of cele) {
-    const meshes = t.kind === 'model' ? visibleParts() : t.meshes.filter((m) => m.geometry);
+    const meshes = t.meshes.filter((m) => m.geometry);
     if (!meshes.length) continue;
-    if (t.kind === 'model') pivot.updateMatrixWorld(true);
-    const min = najnizszyPunkt(meshes);
-    if (min > y0 + CONFIG.PRZYKLEJ_M) { t.naPodlodze = false; continue; }
-    const dy = y0 - min;
-    if (t.kind === 'model') { pivot.position.y += dy; pivot.updateMatrixWorld(true); }
-    else for (const m of t.meshes) {
-      const a = m.getWorldPosition(new THREE.Vector3()), b = a.clone(); b.y += dy;
-      m.position.add(m.parent.worldToLocal(b).sub(m.parent.worldToLocal(a)));
+    let min = Infinity;
+    for (const m of meshes) {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox;
+      m.updateWorldMatrix(true, false);
+      M.multiplyMatrices(ci, m.matrixWorld);
+      for (let i = 0; i < 8; i++) {
+        v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(M);
+        if (v[up] < min) min = v[up];
+      }
+    }
+    const d = podlogaStan.h - min;                // o tyle (m CAD) w górę, żeby stanęło na podłodze
+    if (t.klej === undefined) t.klej = Math.abs(d) <= tol && Math.abs(d) > tol * 1e-3 ? 'czeka' : 'tak';
+    if (t.klej === 'czeka') { if (Math.abs(d) > tol) t.klej = 'tak'; continue; }
+    if (Math.abs(d) > tol) { t.naPodlodze = false; continue; }
+    const a = new THREE.Vector3().applyMatrix4(cw), b2 = new THREE.Vector3(); b2[up] = d; b2.applyMatrix4(cw);
+    const dw = b2.sub(a);                         // przesunięcie w świecie
+    for (const m of t.meshes) {
+      const p0 = m.getWorldPosition(new THREE.Vector3());
+      m.position.add(m.parent.worldToLocal(p0.clone().add(dw)).sub(m.parent.worldToLocal(p0.clone())));
       m.updateMatrixWorld(true);
     }
     if (!t.naPodlodze) {                          // pierwsze dotknięcie: wibracja i błysk podłogi
       t.naPodlodze = true;
       rece.forEach((c) => pulse(c, 0.7, 70));
       podlogaStan.styk++;
-      if (podlogaStan.mesh && podlogaStan.mesh.visible) { const mat = podlogaStan.mesh.userData.plyta.material; mat.opacity = 0.4; setTimeout(() => { mat.opacity = CONFIG.PODLOGA_KRYCIE; }, 180); }
+      const mat = podlogaStan.mesh.userData.plyta.material; mat.opacity = 0.45; setTimeout(() => { mat.opacity = CONFIG.PODLOGA_KRYCIE; }, 180);
     }
     podlogaStan.przyklejen++;
   }
@@ -6580,7 +6744,7 @@ async function stanProjektu() {
               pivot: { p: pv.p.toArray(), q: pv.q.toArray(), s: pv.s.toArray() }, offset: offsetGroup.position.toArray(),
               kamera: renderer.xr.isPresenting ? null : { p: camera.position.toArray(), t: controls.target.toArray() },
               przekroj: { on: section.on, n: section.local.normal.toArray(), c: section.local.constant, os: section.axis },
-              rozstrzel: rozstrzel.f, holo: !!holo.wl };
+              rozstrzel: rozstrzel.f, holo: !!holo.wl, podloga: { h: podlogaStan.h, tryb: podlogaStan.tryb } };
   // Szkicownik: stan brył (albo nieotwierany jeszcze stan z wczytanego projektu)
   const szk = (szkicownik && szkicownik.zapisStanu()) || szkZapis;
   if (szk) {
@@ -6773,6 +6937,7 @@ async function wczytajProjekt({ json: j, plik }, nazwa, naKoniec = null) {
     wybranyManekin = manekiny[manekiny.length - 1] || null;
     odswiezManekinyPC();
     // 7. rozstrzelenie, hologram, Szkicownik (bryły odtwarzane przy wejściu w Szkicownik)
+    if (w.podloga && cadRoot) { podlogaStan.tryb = w.podloga.tryb === 'zero' ? 'zero' : 'dol'; podlogaStan.h = typeof w.podloga.h === 'number' ? w.podloga.h : null; odswiezPodloge(false); }
     if (w.rozstrzel) ustawRozstrzelenie(w.rozstrzel);
     if (!!w.holo !== !!holo.wl) ustawHologram(!!w.holo);
     if (j.szkicownik) {
@@ -6996,7 +7161,7 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get grupyCzesci() { return grupyCzesci; }, get selectedMeshes() { return selectedMeshes; },
     get manekiny() { return manekiny; }, get wybranyManekin() { return wybranyManekin; }, get wciel() { return wciel; }, get manekinRoot() { return manekinRoot; },
     get controls() { return controls; }, get camera() { return camera; }, mkStan, kolizjeStat, get kartki() { return kartki; }, get edycjaKartki() { return edycjaKartki; },
-    isVisibleDeep, loadBuffer, kartkaStan, akcjaKartki, KARTKA, najglebszaKolizja, montazStan, akcjaMontazu, MONTAZ, podlogaStan, settings, czyStaly, pakiet, akcjaPakietu, plikiPakietu, editSetText, closeNoteEditor, get edit() { return edit; }, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
+    isVisibleDeep, loadBuffer, kartkaStan, akcjaKartki, KARTKA, najglebszaKolizja, montazStan, akcjaMontazu, MONTAZ, podlogaStan, ustawWysokoscPodlogi, ustawPodloge, ramkaModeluCad, akcjaSkoku, zmienSfere, settings, czyStaly, pakiet, akcjaPakietu, plikiPakietu, editSetText, closeNoteEditor, get edit() { return edit; }, dodajManekina, akcjaManekina, wcielSie, wyjdzZManekina, przelaczManipulacje, Manekin, MANEKIN, grips, CONFIG,
     okno, OKNO, otworzOkno, odswiezOkno, holo, ustawHologram, get zdjecia() { return zdjecia; }, wstawZdjecie, akcjaZdjecia, pokazZdjeciePC, tlo, rozstrzel, ustawRozstrzelenie, get belkaPodglad() { return belkaPodglad; }, ustawTlo, ustawBezPrzekroju, get blysk() { return blysk; }, browser,
     scene, modelSize, pivot, S, pal, PAL, controllers, renderer, THREE, section, cadBox, settings, drive, browser, voice,
     pick(o, d) { raycaster.set(o, d.clone().normalize()); return pickRay(); },

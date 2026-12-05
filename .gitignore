@@ -45,6 +45,9 @@ test/panel_montaz.png
 test/panel_projekt.png
 test/panel_opisy.png
 test/okno_opisy.png
+test/panel_skok.png
+test/panel_podloga.png
+test/screenshot_podloga.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg
