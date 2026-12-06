@@ -7,6 +7,19 @@ Przeglądarka modeli CAD (STEP / IGES / STL, np. eksport z SolidWorksa) w przegl
 **Model testowy od razu po otwarciu:** https://tevenenrk.github.io/VR-CAD-viewer/?model=test/test_zlozenie.step
 (po wczytaniu przestaw w panelu „Góra: Z”).
 
+## Agent na PC (v0.6) — pytasz głosem w goglach, odpowiada Claude z wiedzą o projekcie
+
+Viewer łączy się z programem **Voice Bridge** na PC (Gemini = mowa, Claude Code = pliki i kontekst projektu na Twoim komputerze).
+Viewer otwierasz w goglach **z mostka**: `https://IP-PC:8787/cad/` (mostek serwuje Twoją kopię repozytorium — pliki klientów nie wychodzą z PC).
+
+- **Lewa gałka wciśnięta i trzymana** = mówisz do agenta; **prawa ręka wskazuje część** (agent wie, którą i w którym punkcie).
+- Agent **odpowiada głosem** i napisem przed oczami, **dodaje komentarze** (niebieskie) do wskazanej albo nazwanej części.
+- **A = zrzut** idzie też do agenta — zobaczy go z następnym pytaniem.
+- Pliki, które agent pokaże albo zrobi (STEP / STL / GLB / OBJ, obrazy), pojawiają się w viewerze.
+- Zakładka **Agent** w panelu gogli, na PC okienko „Agent na PC” (pytania tekstem, „Trzymaj i mów”).
+
+Jednorazowa konfiguracja (łatka do Voice Bridge) i ograniczenia: **`most/INSTRUKCJA.md`**. Powrót do v0.5: `git checkout main`.
+
 ## Projekt (.cadvr) — zapis całej pracy i dalsza praca później
 
 **Projekt** to jeden plik `.cadvr`, w którym jest wszystko, co zrobisz w programie: oryginalne pliki STEP / STL,
@@ -58,6 +71,7 @@ Otwierasz go jak zwykły model i pracujesz dalej. Plik STEP do CAD robisz osobno
 | B | cofnij |
 | X | pokaż / ukryj panel (na lewym kontrolerze, klikasz promieniem prawego + spust) |
 | Y | reset pozycji modelu |
+| Lewa gałka wciśnięta i trzymana | mów do agenta na PC (v0.6, viewer otwarty z mostka); puszczasz = pytanie idzie do agenta |
 | Prawa gałka ↑↓ | grubość pędzla / gumki, przy Przekroju przesuw płaszczyzny; w trybie chwytania **Sfera** – wielkość sfery; w innych przypadkach skala modelu |
 | Lewa gałka ↑↓ | wielkość sfery chwytu (tryb Sfera) |
 
@@ -234,7 +248,8 @@ i wcielanie się w niego, pakiet „wersja ukończona” dla AI z animacją i mo
 
 - v0.1: wczytanie STEP, drzewo części z nazwami, kolory, wskazywanie części, wymiary, wejście w VR/AR.
 - v0.2: panel narzędzi w goglach, rysowanie w powietrzu, gumka, miarka, malowanie części, chwytanie części / grupy w sferze, skalowanie dwiema rękami, zrzut ekranu, cofanie.
-- v0.5 (w toku): nazwy i opisy grup oraz opisy części dla pakietu AI, dyktowanie od razu w goglach (koniec po ciszy); projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); podłoga złożenia obracająca się z modelem (z klejeniem części), skok obrotu i przesuwu przy chwytaniu części, wielkość sfery prawą gałką; zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze); pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
+- v0.6 (w toku): agent na PC przez Voice Bridge — pytania głosem z gogli (lewa gałka), wskazywanie części prawą ręką, odpowiedzi głosem, komentarze agenta, zrzuty dla agenta, pliki od agenta (modele i obrazy), wczytywanie OBJ.
+- v0.5: nazwy i opisy grup oraz opisy części dla pakietu AI, dyktowanie od razu w goglach (koniec po ciszy); projekt `.cadvr` (cała praca w jednym pliku, Google Drive, autozapis z przywracaniem); podłoga złożenia obracająca się z modelem (z klejeniem części), skok obrotu i przesuwu przy chwytaniu części, wielkość sfery prawą gałką; zakładka Montaż (śruby DIN i narzędzia w prawdziwym rozmiarze); pakiet dla AI (zdjęcia z kamerą, rzuty standardowe, opis → folder na Google Drive / ZIP); wczytywanie plików GLB / glTF; szkic 2D na kartce (warstwy, rysiki, nacisk spustu); kolizje manekina z częściami (opór, czerwone świecenie, wibracja, dźwięk); ręce manekina zostają po odłożeniu dłoni; manekin ze stawami (IK, pozycje, wzrost), wcielanie się w manekina (widok z jego oczu, chodzenie, dłonie ze śledzenia dłoni, chwytanie części „do manipulacji”).
 - v0.4: zdjęcia i szkice z Google Drive / dysku w przestrzeni (przypinanie, usuwanie białego tła, przezroczystość); belka od punktu A do B; cięcie brył płaszczyznami z rąk; szkic na dowolnej płaszczyźnie / ścianie bryły; tryb hologramu; nowy wygląd paneli; Szkicownik: łuk styczny, zaokrąglenia, powierzchnie (płaska, wstążka, między krzywymi), cięcie brył powierzchnią, pogrubianie; okienko przy części, przekrój bez wybranych części, grupy ze sfery, chwytanie rysunków, rozstrzelenie, tła 360°, błysk przy zrzucie; Szkicownik brył (szkic, cofanie).
 - v0.3: drzewo złożenia w goglach, przekrój (zamalowany), komentarze na płytkach ze strzałką (klawiatura w goglach, klawiatura Quest, dyktowanie Gemini), menu główne w goglach (plik, oś, tryb VR/AR), Google Drive: otwieranie STEP i automatyczny zapis zrzutów, ostatnio otwierane pliki.
 
@@ -337,12 +352,15 @@ Test silnika (w folderze projektu, Node.js): `node test/szkicownik_test.mjs` —
 - `kartka.js` – Szkic 2D: kartka z warstwami, rysiki z naciskiem.
 - `montaz.js` – Montaż: uproszczone śruby DIN i narzędzia (geometria liczona w przeglądarce, wymiary z tabel DIN).
 - `test/montaz_test.mjs` – testy wymiarów elementów Montażu w Node (12 sprawdzeń).
+- `agent.js` – połączenie z agentem na PC (Voice Bridge): parowanie, głos, zdjęcia, czytanie odpowiedzi.
+- `most/` – dodatek do Voice Bridge (`voice-bridge-cad.patch` + `voice-bridge/lib/cad.js`) i `INSTRUKCJA.md`.
+- `test/atrapa_claude.mjs` – atrapa Claude Code dla testu agenta.
 - `docs/pomysly.md` – pomysły Roberta na dalsze kroki z oceną wykonalności.
 - `tla.js`, `tla/` – tła 360° (rysowane przez program + 2 zdjęcia, licencje w `tla/LICENCJE.md`).
 - `szkicownik/` – Szkicownik brył (silnik geometrii, biblioteki w `szkicownik/lib/`).
 - `test/szkicownik_test.mjs` – testy geometrii Szkicownika w Node.
 - `test/manekin_test.mjs` – testy manekina w Node (34 sprawdzenia).
-- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (245 sprawdzeń, w tym projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż, podłoga złożenia, skok i sfera, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
+- `test/run_headless.py` – automatyczny test w Chrome bez okna, z emulatorem gogli (268 sprawdzeń, w tym agent na PC z prawdziwym mostkiem — gdy `VOICE_BRIDGE_DIR` wskazuje folder Voice Bridge, projekt .cadvr, nazwy i opisy grup dla AI, dyktowanie, manekin ze śledzeniem dłoni i kolizjami, Szkic 2D, Montaż, podłoga złożenia, skok i sfera, pakiet dla AI, Szkicownik na PC i w emulatorze gogli; Google Drive i Gemini są w teście symulowane, bez logowania). Przed pierwszym uruchomieniem:
   `pip install playwright` oraz w folderze projektu
   `npm install --no-save three@0.187.0 occt-import-js@0.0.23 three-mesh-bvh@0.9.16 iwer@2.6.0`.
 

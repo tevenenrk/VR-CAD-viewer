@@ -15,6 +15,8 @@
 *.stl
 *.STL
 *.gltf
+*.obj
+*.OBJ
 # projekt programu (.cadvr) ma w środku pliki STEP klienta
 *.cadvr
 *.CADVR
@@ -48,6 +50,8 @@ test/okno_opisy.png
 test/panel_skok.png
 test/panel_podloga.png
 test/screenshot_podloga.png
+test/panel_agent.png
+test/screenshot_agent.png
 test/zapis_*.step
 test/index_cap.html
 test/zrzut_*.jpg
