@@ -177,6 +177,13 @@ const RYSUNKI = {
   // usuń białe tło: szachownica (przezroczystość) + kreska szkicu
   bezTla: (c) => { c.save(); c.globalAlpha = 0.4; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2 === 0) c.fillRect(14 + i * 18, 14 + j * 18, 18, 18); c.restore();
                    prost(c, 14, 14, 72, 72, 4); c.beginPath(); c.moveTo(22, 70); c.bezierCurveTo(40, 20, 60, 90, 78, 30); c.stroke(); },
+  // agent na PC: głowa robota + dymek rozmowy
+  agent: (c) => { c.beginPath(); c.roundRect(10, 34, 54, 46, 10); c.stroke(); linia(c, 37, 34, 37, 20); kolo(c, 37, 16, 5, true);
+                  kolo(c, 26, 54, 6, true); kolo(c, 48, 54, 6, true); linia(c, 26, 68, 48, 68);
+                  c.beginPath(); c.roundRect(62, 12, 30, 22, 6); c.stroke(); linia(c, 68, 34, 64, 42, 74, 34); },
+  // mikrofon
+  mikrofon: (c) => { c.beginPath(); c.roundRect(38, 10, 24, 46, 12); c.stroke(); c.beginPath(); c.arc(50, 46, 24, 0, Math.PI); c.stroke();
+                     linia(c, 50, 70, 50, 86); linia(c, 36, 86, 64, 86); },
 };
 // ikona „szkicownik”: sześcian + ołówek (złożona)
 RYSUNKI.szkicownik = (c) => {
