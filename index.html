@@ -6,7 +6,7 @@
 <title>CAD VR Viewer</title>
 <link rel="icon" href="data:,">
 <!--
-  CAD VR Viewer v0.5 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
+  CAD VR Viewer v0.6 — otwiera pliki STEP/IGES (np. eksport z SolidWorksa) w przeglądarce
   i w goglach Meta Quest (VR lub AR/passthrough). Jeden plik, bez instalacji.
   Wersje bibliotek są ustawione w importmap poniżej.
 -->
@@ -70,14 +70,14 @@
 </head>
 <body>
 <div id="panel">
-  <h1>CAD VR Viewer <span>v0.5</span></h1>
+  <h1>CAD VR Viewer <span>v0.6</span></h1>
   <div class="row">
     <label class="btn primary" for="fileInput" title="Otwiera plik (zamyka poprzedni). Kilka zaznaczonych plików = złożenie">Otwórz STEP / STL</label>
-    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf,.cadvr">
+    <input type="file" id="fileInput" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf,.obj,.cadvr">
     <label class="btn" for="fileAdd" title="Dokłada plik do tego, co już jest wczytane">Dodaj plik</label>
     <label class="btn" for="zdjFile" title="Zdjęcie albo szkic (JPG / PNG) jako płytka w przestrzeni">Wstaw zdjęcie</label>
     <input type="file" id="zdjFile" hidden multiple accept="image/*">
-    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf">
+    <input type="file" id="fileAdd" hidden multiple accept=".step,.stp,.iges,.igs,.stl,.glb,.gltf,.obj">
     <select id="quality" title="Dokładność siatki">
       <option value="niska">Siatka: niska (szybko)</option>
       <option value="srednia" selected>Siatka: średnia</option>
@@ -210,6 +210,18 @@
     <div id="pkInfo" class="small"></div>
   </details>
   <div id="pkBadge">● PAKIET AI — zdjęcia idą do pakietu</div>
+  <details id="agBox"><summary>Agent na PC (głos, komentarze) <span id="agStan"></span></summary>
+    <div class="small" style="margin-top:6px">Agent = Voice Bridge na Twoim PC (Claude Code zna pliki i kontekst projektu). Działa, gdy viewer jest otwarty z mostka:
+      <b>https://IP-PC:8787/cad/</b>. Pytasz głosem albo tekstem; agent odpowiada, dodaje komentarze (niebieskie) do wskazanej części, ogląda zrzuty i pokazuje pliki.</div>
+    <div class="row" style="margin-top:6px"><button id="agPolacz" class="primary">Połącz</button>
+      <input id="agKod" maxlength="6" inputmode="numeric" placeholder="kod z okna mostka" style="width:9em"><button id="agParuj">Sparuj</button></div>
+    <textarea id="agTekst" placeholder="Pytanie albo polecenie dla agenta (Enter = wyślij). Kliknięta część = kontekst."></textarea>
+    <div class="row"><button id="agWyslij">Wyślij</button><button id="agMow">🎙 Trzymaj i mów</button><button id="agStop">Przerwij</button><button id="agCisza">Ucisz</button></div>
+    <label class="row small"><input type="checkbox" id="agCzytaj"> Czytaj odpowiedzi na głos</label>
+    <label class="row small"><input type="checkbox" id="agZrzut"> „Zrzut ekranu” idzie też do agenta (zobaczy go z następnym pytaniem)</label>
+    <div class="row"><button id="agUsunKom">Usuń komentarze agenta</button></div>
+    <div id="agLog" class="small"></div>
+  </details>
   <details id="cloudBox"><summary>Chmura (Google Drive): <span id="cloudState">niepołączony</span></summary>
     <div class="row" style="margin-top:6px">
       <button id="cloudConnect" class="primary">Połącz z Google Drive</button>
@@ -279,6 +291,7 @@ import { TLA, TLA_NET, generujTlo, urlPliku, urlNet } from './tla.js';
 import { Manekin, DlonSledzona, MANEKIN, POZY_NOG, POZY_RAK } from './manekin.js';
 import { Kartka, KARTKA } from './kartka.js';
 import { zbuduj as zbudujMontaz, MONTAZ } from './montaz.js';
+import { KlientAgenta, Czytnik, Nagrywarka, AGENT } from './agent.js';
 
 // ============================================================================
 // KONFIGURACJA
@@ -415,7 +428,7 @@ const CONFIG = {
   PAKIET_TLO: 0xffffff,                   // tło widoków standardowych (białe = czytelne dla AI)
   PAKIET_KOLOR: 0xff8a1f,                 // błysk i napis „PAKIET AI” — widać, że zdjęcie idzie do pakietu
   DRIVE_CAD_FOLDER: 'cad',                // plik otwarty z <projekt>/cad → folder projektu = <projekt>
-  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf', 'cadvr'],
+  OPEN_EXT: ['step', 'stp', 'iges', 'igs', 'glb', 'gltf', 'obj', 'cadvr'],
   // Projekt (.cadvr) = jeden plik ZIP: projekt.json (stan pracy) + oryginalne pliki CAD + zdjęcia + siatki brył
   PROJEKT_EXT: 'cadvr',
   PROJEKT_WERSJA: 1,
@@ -423,6 +436,18 @@ const CONFIG = {
   AUTOZAPIS_CO_S: 180,                    // kopia zapasowa w pamięci przeglądarki co tyle sekund (tylko gdy coś się zmieniło)
   AUTOZAPIS_SPRAWDZ_CO_S: 15,             // jak często sprawdzać, czy już czas na kopię
   NATIVE_EXT: ['sldprt', 'sldasm', 'slddrw'],  // SolidWorks — przeglądarka nie umie ich otworzyć
+  // Agent na PC (Voice Bridge: Gemini = mowa, Claude Code = wiedza o projekcie). Viewer otwierasz z mostka: https://IP-PC:8787/cad/
+  AGENT_ADRES: '',                // '' = mostek pod tym samym adresem co viewer (inny adres wymagałby zgody CORS w mostku)
+  AGENT_MOW_PRZYCISK: 3,          // lewy kontroler: wciśnięta i trzymana gałka = mówisz do agenta (puszczasz = wysyła)
+  AGENT_ZRZUT_DO_ROZMOWY: true,   // zrzut (A) idzie też do agenta jako zdjęcie do następnego pytania
+  AGENT_CZYTAJ: true,             // odpowiedzi agenta czytane na głos w goglach
+  AGENT_DOLOZ_MODEL: true,        // model pokazany przez agenta dokładany do złożenia (false = otwiera zamiast)
+  AGENT_NOTE_KOLOR: '#4fc3ff',    // kolor komentarzy dodanych przez agenta
+  AGENT_HUD_S: 12,                // ile sekund widać odpowiedź agenta przed oczami
+  AGENT_ZGLOS_CO_S: 4,            // jak często sprawdzać, czy zmienił się model (zgłoszenie nazw części do agenta)
+  AGENT_PONOW_CO_S: 10,           // ponowne łączenie po zerwaniu połączenia z mostkiem
+  AGENT_MODELE: ['step', 'stp', 'iges', 'igs', 'stl', 'glb', 'gltf', 'obj'],   // pliki od agenta otwierane jako model
+  AGENT_OBRAZY: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'],                 // pliki od agenta wstawiane jako zdjęcie w przestrzeni
   RECENT_MAX: 8,               // ile ostatnich plików pamiętać w przeglądarce (do otwarcia z menu w goglach)
 
   HIGHLIGHT_RGB: 0xff7a00,     // wskazana / wybrana część
@@ -488,7 +513,7 @@ for (const id of ['fileInput', 'quality', 'upAxis', 'btnVR', 'btnAR', 'btnShot',
   'secOn', 'secX', 'secY', 'secZ', 'secFlip', 'secPos', 'secInfo', 'sectionBox',
   'cloudBox', 'cloudState', 'cloudConnect', 'cloudDisconnect', 'cloudAuto', 'cloudFolder', 'cloudBrowse', 'cloudUp', 'cloudSetFolder', 'cloudPending',
   'cloudPath', 'cloudFiles', 'recent', 'recentCount', 'setClientId', 'setGeminiKey', 'setGeminiModel', 'setSave', 'setMic', 'setInfo', 'xrKb', 'btnSzk',
-  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'projNazwa', 'btnProjZapisz', 'btnProjDrive', 'projFile', 'autoBox', 'autoText', 'autoPrzywroc', 'autoOdrzuc', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'podlogaDol', 'podlogaZero', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala'])
+  'fileAdd', 'btnSaveStep', 'btnSaveStepDrive', 'projNazwa', 'btnProjZapisz', 'btnProjDrive', 'projFile', 'autoBox', 'autoText', 'autoPrzywroc', 'autoOdrzuc', 'partNoSection', 'secAll', 'bgSelect', 'bgRotate', 'bgFile', 'bgInfo', 'explode', 'holoBox', 'partManip', 'mtBox', 'mtRodzaj', 'mtNorma', 'mtD', 'mtL', 'mtRozmiar', 'mtOpis', 'mtWstaw', 'mtUkryj', 'podlogaBox', 'podlogaDol', 'podlogaZero', 'przyklejBox', 'pkBox', 'pkStan', 'pkStart', 'pkZdjecie', 'pkWidoki', 'pkOpis', 'pkModel', 'pkZapisz', 'pkZip', 'pkUsunOst', 'pkAnuluj', 'pkInfo', 'pkBadge', 'mkBox', 'mkCentyl', 'mkDodaj', 'mkLista', 'mkPokaz', 'mkUsun', 'mkNogi', 'mkRece', 'mkObrot', 'zdjFile', 'zdjBox', 'zdjText', 'zdjPin', 'zdjTlo', 'zdjPrzezr', 'zdjUsun', 'zdjProg', 'zdjSkala', 'agBox', 'agStan', 'agKod', 'agPolacz', 'agParuj', 'agTekst', 'agWyslij', 'agMow', 'agStop', 'agCisza', 'agCzytaj', 'agZrzut', 'agUsunKom', 'agLog'])
   ui[id] = $(id);
 Object.assign(ui, { file: ui.fileInput, vr: ui.btnVR, ar: ui.btnAR, shot: ui.btnShot });
 
@@ -536,6 +561,7 @@ let pendingXR = null;                         // przełączanie VR ↔ AR z menu
 const SETTINGS_KEY = 'cad-vr-viewer-ustawienia';
 const settings = Object.assign({ clientId: '', geminiKey: '', geminiModel: '', autoUpload: true, project: null, tlo: '', tloObrot: 0, podloga: true,
                                   przyklejZl: true, skok: { wl: false, kat: 15, siatka: 10 } },
+  { agent: { adres: '', zrzut: CONFIG.AGENT_ZRZUT_DO_ROZMOWY, czytaj: CONFIG.AGENT_CZYTAJ, auto: false } },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })());
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* tryb prywatny */ } }
 const clientId = () => settings.clientId || CONFIG.GOOGLE_CLIENT_ID;
@@ -618,6 +644,7 @@ function init() {
 }
 
 function onResize() {
+  if (renderer.xr.isPresenting) return;        // w goglach rozmiar ustala WebXR (wywołane znowu po wyjściu)
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -674,6 +701,7 @@ function detectFormat(name) {
   if (ext === 'iges' || ext === 'igs') return 'iges';
   if (ext === 'stl') return 'stl';
   if (ext === 'glb' || ext === 'gltf') return 'glb';
+  if (ext === 'obj') return 'obj';
   return null;
 }
 
@@ -741,6 +769,29 @@ async function parseGlb(buffer) {
   return { success: true, root, meshes };
 }
 
+// OBJ (np. prosty model od agenta): siatki w metrach jak STL (CONFIG.STL_M_NA_JEDNOSTKE), kolor z nazwy materiału tylko gdy jest
+async function parseObj(buffer, name) {
+  const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js');
+  const obj = new OBJLoader().parse(new TextDecoder().decode(buffer));
+  obj.updateMatrixWorld(true);
+  const meshes = [], children = [];
+  const k = CONFIG.STL_M_NA_JEDNOSTKE;
+  obj.traverse((o) => {
+    if (!o.isMesh || !o.geometry.attributes.position) return;
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    const pos = g.attributes.position.array;
+    for (let i = 0; i < pos.length; i++) pos[i] *= k;
+    const m = { name: o.name || `${name.replace(/\.[^.]+$/, '')}_${meshes.length + 1}`, color: null, attributes: { position: { array: pos } },
+                index: { array: Uint32Array.from({ length: pos.length / 3 }, (_, i) => i) } };
+    if (g.attributes.normal) m.attributes.normal = { array: g.attributes.normal.array };
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (mat && mat.name && mat.color) m.color = [mat.color.r, mat.color.g, mat.color.b];
+    children.push({ name: m.name, meshes: [meshes.length], children: [] });
+    meshes.push(m);
+  });
+  return { success: meshes.length > 0, root: { name: name.replace(/\.[^.]+$/, ''), meshes: [], children }, meshes };
+}
+
 async function loadUrl(url, opcje = {}) {
   try {
     setStatus('Pobieranie: ' + url);
@@ -763,7 +814,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   if (!format) {
     const msg = CONFIG.NATIVE_EXT.includes(extOf(name))
       ? `„${name}” to plik SolidWorksa — przeglądarka nie umie go otworzyć. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`
-      : `„${name}” to nie STEP/IGES/STL/GLB. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
+      : `„${name}” to nie STEP/IGES/STL/GLB/OBJ. W SolidWorksie: Plik → Zapisz jako → STEP AP214/AP242.`;
     setStatus(msg); say(msg);
     return false;
   }
@@ -783,7 +834,7 @@ async function loadBuffer(buffer, name, meta, opcje = {}) {
   const t0 = performance.now();
   let ok = false;
   try {
-    const result = format === 'stl' ? await parseStl(buffer, name) : format === 'glb' ? await parseGlb(buffer) : await parseCad(buffer, format, params);
+    const result = format === 'stl' ? await parseStl(buffer, name) : format === 'glb' ? await parseGlb(buffer) : format === 'obj' ? await parseObj(buffer, name) : await parseCad(buffer, format, params);
     if (!result || !result.success) throw new Error('plik uszkodzony lub nieobsługiwany');
     if (!dodaj) { modelName = name.replace(/\.[^.]+$/, ''); pliki = []; }
     loadInfo = { name, secs: 0, stats: null };
@@ -1881,6 +1932,8 @@ const NOTE_TEX = { W: 640, H: 320 };
 const NOTE_PLANE_GEO = new THREE.PlaneGeometry(1, NOTE_TEX.H / NOTE_TEX.W);
 const NOTE_ARROW_MAT = new THREE.MeshBasicMaterial({ color: CONFIG.NOTE_COLOR });
 NOTE_ARROW_MAT.userData.shared = true;
+const AGENT_ARROW_MAT = new THREE.MeshBasicMaterial({ color: CONFIG.AGENT_NOTE_KOLOR });   // komentarze od agenta
+AGENT_ARROW_MAT.userData.shared = true;
 
 function wrapText(ctx, text, maxW) {
   const lines = [];
@@ -1906,6 +1959,7 @@ class Note {
     this.num = ++noteCounter;
     this.anchor = anchor.clone(); this.pos = pos.clone();
     this.text = ''; this.part = part || null;  // part: { name, path } — do adnotacje.json / asystenta
+    this.zAgenta = null;                       // id komentarza w mostku (komentarz dodany przez agenta)
     this.created = Date.now();
     this.root = new THREE.Group();
     this.canvas = document.createElement('canvas');
@@ -1923,18 +1977,25 @@ class Note {
     annoRoot.add(this.root);
     this.setText('');
   }
+  ustawAgenta(id) {                            // komentarz od agenta: inny kolor i podpis „Agent”
+    this.zAgenta = id || null;
+    this.shaft.material = this.head.material = this.zAgenta ? AGENT_ARROW_MAT : NOTE_ARROW_MAT;
+    this.setText(this.text);
+  }
   setText(t) {
     this.text = t;
+    const kolor = this.zAgenta ? CONFIG.AGENT_NOTE_KOLOR : CONFIG.NOTE_COLOR;
     const ctx = this.canvas.getContext('2d'), W = NOTE_TEX.W, H = NOTE_TEX.H;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = 'rgba(20,22,26,0.92)';
     ctx.beginPath(); ctx.roundRect(6, 6, W - 12, H - 12, 26); ctx.fill();
-    ctx.lineWidth = 8; ctx.strokeStyle = CONFIG.NOTE_COLOR; ctx.stroke();
-    ctx.fillStyle = CONFIG.NOTE_COLOR; ctx.beginPath(); ctx.arc(52, 52, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 8; ctx.strokeStyle = kolor; ctx.stroke();
+    ctx.fillStyle = kolor; ctx.beginPath(); ctx.arc(52, 52, 30, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#111'; ctx.font = '700 34px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(this.num), 52, 54);
-    ctx.textAlign = 'left'; ctx.fillStyle = '#9aa0a6'; ctx.font = '500 26px system-ui, sans-serif';
-    ctx.fillText((this.part ? this.part.name : '').slice(0, 40), 96, 54, W - 120);
+    ctx.textAlign = 'left'; ctx.fillStyle = this.zAgenta ? kolor : '#9aa0a6'; ctx.font = '500 26px system-ui, sans-serif';
+    const naglowek = this.zAgenta ? 'Agent' + (this.part ? ' · ' + this.part.name : '') : (this.part ? this.part.name : '');
+    ctx.fillText(naglowek.slice(0, 48), 96, 54, W - 120);
     const body = t || '(pusty komentarz)';
     ctx.fillStyle = t ? '#ffffff' : '#9aa0a6';
     let size = 44, lines;
@@ -1972,7 +2033,7 @@ class Note {
     return Math.min(this.pos.distanceTo(p), line.closestPointToPoint(p, true, _v2).distanceTo(p));
   }
   toJSON() {                                   // format pod przyszły projekt/vr/adnotacje.json (metry, układ CAD)
-    return { nr: this.num, tekst: this.text, czesc: this.part, punkt: this.anchor.toArray(), plytka: this.pos.toArray(), czas: this.created };
+    return { nr: this.num, tekst: this.text, czesc: this.part, punkt: this.anchor.toArray(), plytka: this.pos.toArray(), czas: this.created, agent: this.zAgenta };
   }
   dispose() { this.root.removeFromParent(); this.tex.dispose(); this.plate.material.dispose(); }
 }
@@ -2098,7 +2159,10 @@ function deleteEditedNote() {
   const { note, isNew } = edit;
   edit.text = note.text;
   closeNoteEditor(!isNew ? true : false);
-  if (!isNew && notes.includes(note)) { removeAnno(note, notes); say(`Usunięto komentarz ${note.num}`); }
+  if (!isNew && notes.includes(note)) {
+    removeAnno(note, notes); say(`Usunięto komentarz ${note.num}`);
+    if (note.zAgenta) agentUsunKomentarz(note);   // agent też o nim zapomina
+  }
 }
 
 function editKey(k) {                          // klawisz z klawiatury w goglach albo z fizycznej klawiatury
@@ -2332,10 +2396,10 @@ function cofnijWpis(u) {
 const PAL = { W: 1024, H: 1240, PAD: 28, GAP: 14, TREE_ROWS: 10, LIST_ROWS: 9 };
 const pal = { canvas: null, ctx: null, tex: null, mesh: null, buttons: [], hover: null, sig: '', msg: '',
               page: 'narzedzia', returnPage: 'narzedzia', menuView: 'glowne', widokView: 'glowne', treeScroll: 0, listScroll: 0 };
-const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', montaz: 'Montaż', pakiet: 'Pakiet AI', menu: 'Menu' };
-const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', montaz: 'sruba', pakiet: 'pakiet', menu: 'menu' };
+const PAGES = { narzedzia: 'Narzędzia', drzewo: 'Drzewo', widok: 'Widok', manekin: 'Manekin', montaz: 'Montaż', pakiet: 'Pakiet AI', agent: 'Agent', menu: 'Menu' };
+const PAGE_ICONS = { narzedzia: 'narzedzia', drzewo: 'drzewo', widok: 'oko', manekin: 'manekin', montaz: 'sruba', pakiet: 'pakiet', agent: 'agent', menu: 'menu' };
 // Przyciski, które muszą zadziałać w chwili naciśnięcia spustu (przeglądarka wymaga „gestu użytkownika”)
-const GESTURE_IDS = new Set(['xr:vr', 'xr:ar', 'xr:exit', 'kb:system', 'kb:voice']);
+const GESTURE_IDS = new Set(['xr:vr', 'xr:ar', 'xr:exit', 'kb:system', 'kb:voice', 'ag:polacz', 'ag:mow', 'ag:czytaj']);
 
 function setupPalette() {
   pal.canvas = document.createElement('canvas');
@@ -2560,6 +2624,8 @@ function layoutPalette() {
       info(990, pakiet.status || (drive.connected ? 'Gotowe do zapisu' : 'Google Drive niepołączony — połącz na PC (Chmura) albo pobierz ZIP'), 40, 'left', pakiet.zapis ? '#ffb15c' : '#9aa0a6');
       row(1040, 80, [{ id: 'pk:anuluj', text: pakiet.anulujT > performance.now() ? 'Na pewno? Kliknij jeszcze raz' : 'Anuluj pakiet', icon: 'anuluj', disabled: pakiet.zapis }], IN0, IN1);
     }
+  } else if (pal.page === 'agent') {
+    layoutAgenta(card, row, info, IN0, IN1);
   } else if (pal.page === 'manekin') {
     const m = wybranyManekin;
     card(112, 250, 'Manekiny' + (manekiny.length ? ` (${manekiny.length})` : ' — postać człowieka w skali modelu'));
@@ -2724,6 +2790,7 @@ function footerText() {
   if (pal.page === 'czesc') return 'Spust na innej części – wybierz ją · B – cofnij';
   if (pal.page === 'widok') return 'Tło widać w VR (w AR widzisz pokój) · B – cofnij';
   if (wciel) return 'Y – wyjdź · lewa gałka – chodź · prawa – obrót · A – zrzut';
+  if (pal.page === 'agent') return 'Trzymaj lewą gałkę = mów · prawa ręka wskazuje część · A = zrzut do agenta';
   if (pal.page === 'manekin') return 'Grip na dłoni / stopie / miednicy = ustaw manekina · B – cofnij';
   if (pal.page === 'montaz') return 'Element staje przy prawej ręce · B – cofnij';
   if (pal.page === 'pakiet') return pakiet.aktywny ? 'A = zdjęcie do pakietu (pomarańczowy błysk)' : 'Pakiet = folder na Drive do przesłania AI';
@@ -2873,6 +2940,7 @@ function paletteAction(id) {
   else if (k === 'okno') oknoAction(v);
   else if (k === 'mk') akcjaManekina(v);
   else if (k === 'pk') akcjaPakietu(v);
+  else if (k === 'ag') akcjaAgenta(v);
   else if (k === 'mt') akcjaMontazu(v);
   else if (k === 'podloga') {
     if (v === 'widok') ustawPodloge(!settings.podloga);
@@ -3134,7 +3202,11 @@ function setupControllers() {
     pal.msg = '';
     if (!cadRoot) { pal.page = 'menu'; pal.menuView = 'glowne'; S.paletteVisible = true; }
     if (edit) { pal.returnPage = pal.page; pal.page = 'klawiatura'; }
-    showToast(cadRoot ? 'X – panel narzędzi · A – zrzut ekranu' : 'Wybierz plik w panelu: Menu');
+    showToast((cadRoot ? 'X – panel narzędzi · A – zrzut ekranu' : 'Wybierz plik w panelu: Menu') + (agent.stan === 'ok' ? ' · lewa gałka – mów do agenta' : ''));
+    if (agent.stan === 'ok') {                   // gogle przejmują czytanie odpowiedzi i mikrofon
+      if (settings.agent.czytaj) agent.klient.czytajTutaj(true).catch(() => {});
+      agentOtworzMikrofon();
+    }
     const session = renderer.xr.getSession();
     session.addEventListener('visibilitychange', () => { if (session.visibilityState === 'visible') ui.xrKb.blur(); });
   });
@@ -3152,6 +3224,7 @@ function setupControllers() {
     autozapis();                                 // wyjście z gogli: kopia pracy (pozycje z goglami, przed powrotem widoku)
     placeModel(placementMode);
     fitDesktopCamera();
+    onResize();                                  // rozmiar okna mógł się zmienić w trakcie sesji
     if (pendingXR) {                          // przełączenie VR ↔ AR z menu: od razu nowa sesja
       const m = pendingXR; pendingXR = null;
       enterXR(m).then((ok) => { if (!ok) setStatus(`Nie udało się przełączyć na ${m.toUpperCase()} bez kliknięcia — kliknij przycisk „${m === 'ar' ? 'AR (passthrough)' : 'Wejdź w VR'}”.`); });
@@ -3568,7 +3641,8 @@ function handleXRInput(dt) {
       else if (main) requestScreenshot(); else togglePalette();
     }
     if (buttonPressedEdge(c, CONFIG.BTN.BY)) { if (main) undo(); else resetModelPose(); }
-    if (buttonPressedEdge(c, CONFIG.GRUPUJ_PRZYCISK)) {       // trzymasz kilka elementów + gałka = grupa / rozgrupuj
+    if (!main && agentGalka(c)) { /* lewa gałka trzymana = mówisz do agenta */ }
+    else if (buttonPressedEdge(c, CONFIG.GRUPUJ_PRZYCISK)) {       // trzymasz kilka elementów + gałka = grupa / rozgrupuj
       const t = u.held || (controllers.find((o) => o.userData.held) || {}).userData?.held;
       if (t && t.kind === 'parts') {
         const wynik = przelaczGrupeTrzymanych(t.meshes);
@@ -3873,6 +3947,7 @@ async function captureScreenshot() {
     zrobBlysk(doPakietu ? CONFIG.PAKIET_KOLOR : 0xffffff);     // zdjęcie zrobione: błysk, migawka, wibracja
     const blob = await blobP;
     if (doPakietu) { dodajZdjeciePakietu(cam, blob); return; }   // tryb pakietu: zdjęcie TYLKO do pakietu dla AI
+    if (agent.stan === 'ok' && settings.agent.zrzut) agentDolaczZdjecie(blob);   // agent zobaczy zrzut z następnym pytaniem
     const d = new Date();
     const name = `zrzut_${modelName.replace(/[^\w\-]+/g, '_')}_${stempelCzasu(d)}.jpg`;
     const rec = { name, time: d.getTime(), model: modelName, blob, cloud: '' };
@@ -4594,6 +4669,7 @@ function setupUI() {
     const w = S.wiele;                          // Ctrl + klik = dodaj / odejmij od zaznaczenia
     if (e.ctrlKey || e.metaKey) S.wiele = true;
     if (hit) selectObject(hit.object); else { setSelected(null); showPicked(null); }
+    agent.klikPC = hit ? { mesh: hit.object, punkt: hit.point.clone() } : null;   // kontekst dla agenta: kliknięta część i punkt
     S.wiele = w;
   });
 }
@@ -5922,7 +5998,7 @@ function pakietJson(pk, zModelem) {
   const s = cadRoot ? cadRoot.matrixWorld.getMaxScaleOnAxis() : 1;
   return {
     format: 'cad-vr-viewer/pakiet-ai', wersja: 1, nazwa: pk.nazwa, utworzono: pk.start.toISOString(), zapisano: new Date().toISOString(),
-    program: 'CAD VR Viewer v0.5 (WebXR, Meta Quest)',
+    program: 'CAD VR Viewer v0.6 (WebXR, Meta Quest)',
     model: { nazwa: modelName, pliki: pliki.map((f) => f.nazwa), plik_modelu_w_pakiecie: zModelem ? pliki.map((f) => 'model/' + f.nazwa) : [],
              jednostki: 'mm', uklad_wspolrzednych: `jak w pliku CAD; oś góry: ${ui.upAxis.value}; przód: ${ui.upAxis.value === 'Z' ? '-Y' : '+Z'}`,
              gabaryt_widocznych_mm: box.isEmpty() ? null : box.getSize(new THREE.Vector3()).multiplyScalar(1000 / s).toArray().map(Math.round),
@@ -6334,6 +6410,7 @@ let blysk = null;
 const dzwiek = { ctx: null };
 
 function przygotujDzwiek() {                    // przeglądarka pozwala na dźwięk dopiero po kliknięciu
+  if (agent.stan === 'ok') agentCzytnik().odblokuj();
   try {
     if (!dzwiek.ctx) dzwiek.ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (dzwiek.ctx.state === 'suspended') dzwiek.ctx.resume();
@@ -6689,7 +6766,7 @@ async function obrazTekstury(tex) {               // zdjęcie w przestrzeni → 
 async function stanProjektu() {
   const zal = [];
   const dodaj = (sciezka, blob) => { zal.push({ sciezka, blob }); return sciezka; };
-  const j = { format: 'cadvr', wersja: CONFIG.PROJEKT_WERSJA, program: 'CAD VR Viewer v0.5', nazwa: nazwaProjektu(),
+  const j = { format: 'cadvr', wersja: CONFIG.PROJEKT_WERSJA, program: 'CAD VR Viewer v0.6', nazwa: nazwaProjektu(),
               zapisano: new Date().toISOString(), model: !!cadRoot, folderDrive: settings.project || null };
   j.pliki = pliki.map((f) => ({ id: f.id, nazwa: f.nazwa, format: f.format, sciezka: dodaj(`pliki/${f.id}_${bezpiecznaNazwa(f.nazwa)}`, f.blob) }));
   // części: z pliku (numer w pliku), kopie (numer części źródłowej), reszta = własna siatka
@@ -6879,7 +6956,8 @@ async function wczytajProjekt({ json: j, plik }, nazwa, naKoniec = null) {
       for (const x of (j.komentarze && j.komentarze.lista) || []) {
         const n = new Note(new THREE.Vector3().fromArray(x.punkt), new THREE.Vector3().fromArray(x.plytka), x.czesc || null);
         n.num = x.nr; n.created = x.czas || Date.now();
-        n.setText(x.tekst || '');
+        n.text = x.tekst || ''; n.ustawAgenta(x.agent || null);
+        if (x.agent) agent.znane.add(x.agent);
         notes.push(n);
       }
       noteCounter = Math.max((j.komentarze && j.komentarze.licznik) || 0, 0, ...notes.map((n) => n.num));
@@ -7149,6 +7227,538 @@ function startAutozapisu() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autozapis(); });
   window.addEventListener('pagehide', () => { autozapis(); });
   sprawdzAutozapis();
+  agentStart();
+}
+
+// ============================================================================
+// AGENT NA PC (v0.6): Voice Bridge — Gemini słucha i czyta na głos, Claude Code zna pliki i kontekst projektu.
+// Viewer otwarty z mostka (https://IP-PC:8787/cad/) = ten sam adres → bez kłopotów z certyfikatem i CORS.
+// Mostek dostaje: nazwę modelu i części (obiekt „cad”), wskazaną część + punkt, zdjęcia (zrzuty).
+// Mostek odsyła: odpowiedź (tekst + głos), komentarze na częściach, pliki do pokazania (modele, obrazy).
+// ============================================================================
+const agent = {
+  klient: null, czytnik: null, nagr: null,
+  stan: 'brak',              // 'brak' | 'laczy' | 'token' (trzeba sparować) | 'ok' | 'przerwa'
+  busy: false,               // agent pracuje nad odpowiedzią
+  mowiacy: false,            // to urządzenie czyta odpowiedzi na głos
+  mowi: false,               // właśnie czyta
+  nagrywa: false, wysyla: false, poziom: 0, mowZrodlo: null,
+  ostPytanie: '', ostOdp: '', status: '', blad: '',
+  zalaczniki: [],            // id zdjęć w mostku — idą z następnym pytaniem
+  znane: new Set(),          // id komentarzy z mostka już pokazanych w viewerze
+  wMostku: new Set(),        // id komentarzy „cad” w mostku (z ostatniej sceny)
+  ostScena: null, kod: '', log: [],
+  hud: null, hudT: 0, hudTekst: '', hudSyg: '',
+  klikPC: null,              // ostatnio kliknięta część na PC { mesh, punkt }
+  kontekst: null,            // co wskazywałeś, gdy zacząłeś mówić
+  zglosSyg: null, ponowT: null, stanPC: '',
+};
+
+const agentBaza = () => String(settings.agent.adres || CONFIG.AGENT_ADRES || '').trim();
+const agentZMostka = () => /^\/cad(\/|$)/.test(location.pathname);
+function agentTekstStanu() {
+  return { brak: 'niepołączony', laczy: 'łączę…', token: 'trzeba sparować', przerwa: 'przerwa — ponawiam',
+           ok: agent.nagrywa ? 'słucham' : agent.wysyla ? 'wysyłam' : agent.busy ? 'agent myśli…' : 'połączony' }[agent.stan] || agent.stan;
+}
+const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (z) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[z]));
+// odpowiedź do wyświetlenia: bez bloku <voice> (to wersja do czytania) i bez znaczków Markdown
+function bezMarkdown(t) {
+  let s = String(t || '');
+  const bezGlosu = s.replace(/<voice>[\s\S]*?<\/voice>/gi, '').trim();
+  s = bezGlosu || s.replace(/<\/?voice>/gi, '');
+  return s.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '')
+    .replace(/^\s*[#>]+\s*/gm, '').replace(/^\s*[-*]\s+/gm, '• ').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+}
+// tekst na najwyżej `ile` wierszy po `n` znaków (ostatni skracany „…”)
+function zawinWiersze(t, n, ile) {
+  const out = [];
+  let r = String(t || '').replace(/\s+/g, ' ').trim();
+  while (r && out.length < ile) {
+    if (r.length <= n) { out.push(r); r = ''; break; }
+    let i = r.lastIndexOf(' ', n);
+    if (i < n * 0.5) i = n;
+    out.push(r.slice(0, i)); r = r.slice(i).trim();
+  }
+  if (r && out.length) { const o = out[out.length - 1]; out[out.length - 1] = (o.length > n - 1 ? o.slice(0, n - 1) : o) + '…'; }
+  while (out.length < ile) out.push('');
+  return out;
+}
+function agentCzytnik() {
+  if (!agent.czytnik) agent.czytnik = new Czytnik(agent.klient, { naZmiane: (v) => { agent.mowi = v; agentOdswiez(); }, naBlad: (t) => agentBlad(t) });
+  return agent.czytnik;
+}
+function agentNagr() {
+  if (!agent.nagr) agent.nagr = new Nagrywarka({ naPoziom: (p) => { agent.poziom = p; } });
+  return agent.nagr;
+}
+function agentLog(t) {
+  const d = new Date();
+  agent.log.push(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}  ${t}`);
+  if (agent.log.length > 30) agent.log.shift();
+  agentOdswiez();
+}
+function agentBlad(t) {
+  agent.blad = t;
+  agentLog('⚠ ' + t);
+  agentPokazHud(t);
+  if (!renderer.xr.isPresenting) say(t);
+}
+
+// Start programu: viewer otwarty z mostka (adres /cad/) albo z tokenem w adresie (?t=…) → łączy się sam
+function agentStart() {
+  const q = new URLSearchParams(location.search);
+  const t = q.get('t');
+  agent.klient = new KlientAgenta(agentBaza());
+  if (t) {                                       // token z adresu: zapamiętaj i usuń z paska adresu
+    agent.klient.ustawToken(t);
+    q.delete('t');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+  }
+  if (t || agentZMostka() || (settings.agent.auto && agentBaza())) agentPolacz(false);
+  setInterval(() => { if (agent.stan === 'ok') agentZglosModel(false); }, CONFIG.AGENT_ZGLOS_CO_S * 1000);
+  podepnijAgentaPC();
+  agentOdswiez();
+}
+
+async function agentPolacz(zKlikniecia) {
+  if (zKlikniecia) agentCzytnik().odblokuj();
+  clearTimeout(agent.ponowT);
+  agent.stan = 'laczy'; agent.blad = '';
+  agentOdswiez();
+  const s = await agent.klient.sprawdz();
+  if (s !== 'ok') {
+    agent.stan = s;
+    agent.blad = s === 'token' ? 'Wpisz 6-cyfrowy kod parowania z okna mostka na PC'
+      : agentZMostka() ? 'Mostek nie odpowiada — czy działa na PC?' : 'Nie widzę mostka — otwórz viewer z mostka: https://IP-PC:8787/cad/';
+    if (s === 'brak' && agentZMostka()) agent.ponowT = setTimeout(() => agentPolacz(false), CONFIG.AGENT_PONOW_CO_S * 1000);
+    agentOdswiez();
+    return false;
+  }
+  const claim = renderer.xr.isPresenting && settings.agent.czytaj ? 'force' : 'auto';
+  agent.klient.polacz({
+    open: () => {
+      const bylo = agent.stan;
+      agent.stan = 'ok'; agent.blad = '';
+      if (bylo !== 'ok') agentLog('Połączono z agentem');
+      agentZglosModel(true);
+      agentOdswiez();
+    },
+    error: () => {
+      const es = agent.klient.es;
+      if (es && es.readyState === 2) {           // zamknięte na dobre (np. mostek wyłączony) → ponów za chwilę
+        agent.stan = 'przerwa';
+        clearTimeout(agent.ponowT);
+        agent.ponowT = setTimeout(() => agentPolacz(false), CONFIG.AGENT_PONOW_CO_S * 1000);
+      } else if (agent.stan === 'ok') agent.stan = 'przerwa';   // przeglądarka sama łączy się ponownie
+      agent.zglosSyg = null;
+      agentOdswiez();
+    },
+    state: (d) => { agent.busy = !!d.busy; if ('speakerId' in d) agent.mowiacy = d.speakerId === agent.klient.cid; agentOdswiez(); },
+    speaker: (d) => { agent.mowiacy = d.speakerId === agent.klient.cid; agentOdswiez(); },
+    busy: (d) => { agent.busy = !!d.busy; if (d.busy) agent.status = 'Agent myśli…'; else if (agent.status === 'Agent myśli…') agent.status = ''; agentOdswiez(); },
+    status: (d) => { agent.status = String(d.text || '').slice(0, 200); agentOdswiez(); },
+    message: (d) => {
+      const t = String(d.text || '');
+      if (d.role === 'user') agent.ostPytanie = t;          // także pytania zadane z PC albo telefonu
+      else if (d.role === 'assistant') {
+        const czysty = bezMarkdown(t);
+        agent.ostOdp = czysty; agent.status = '';
+        agentPokazHud(czysty);
+        agentLog('Agent: ' + czysty);
+      } else if (d.role === 'error') agentBlad(t);
+      agentOdswiez();
+    },
+    speak: (d) => { if (agent.mowiacy && settings.agent.czytaj && d.speak) agentCzytnik().czytaj(d.speak); },
+    scene: (d) => { agent.ostScena = d; agentSynchronizujKomentarze(d); },
+    show: (d) => { agentPokaz(d); },
+  }, claim);
+  settings.agent.auto = true; saveSettings();
+  return true;
+}
+
+function agentRozlacz() {
+  clearTimeout(agent.ponowT);
+  agent.klient.rozlacz();
+  if (agent.nagrywa) { agent.nagrywa = false; agentNagr().anuluj(); }
+  if (agent.czytnik) agent.czytnik.stop();
+  agent.stan = 'brak'; agent.busy = false; agent.mowiacy = false; agent.blad = ''; agent.zglosSyg = null;
+  settings.agent.auto = false; saveSettings();
+  agentLog('Rozłączono');
+}
+
+async function agentParuj(kod) {
+  kod = String(kod || '').replace(/\D/g, '');
+  if (kod.length !== 6) { agentBlad('Kod ma 6 cyfr — widać go w oknie mostka na PC'); return false; }
+  try {
+    await agent.klient.paruj(kod);
+    agent.kod = '';
+    if (ui.agKod) ui.agKod.value = '';
+    agentLog('Sparowano');
+    return await agentPolacz(true);
+  } catch (e) { agentBlad('Parowanie: ' + e.message); return false; }
+}
+
+// Viewer zgłasza mostkowi otwarty model i nazwy części (obiekt „cad”) — tylko gdy coś się zmieniło
+async function agentZglosModel(wymus) {
+  if (agent.stan !== 'ok') return;
+  const syg = cadRoot ? `${modelName}|${parts.length}|${pliki.length}` : '';
+  if (!wymus && syg === agent.zglosSyg) return;
+  const zmiana = syg !== agent.zglosSyg;
+  agent.zglosSyg = syg;
+  try {
+    await agent.klient.zglosModel(cadRoot ? { name: modelName, parts: parts.map((p) => ({ name: p.name, path: p.path })), files: pliki.map((f) => f.nazwa) } : { wyczysc: true });
+  } catch (e) { agent.zglosSyg = null; agentLog('Nie udało się zgłosić modelu: ' + e.message); return; }
+  if (zmiana) {                                  // inny model: komentarze agenta liczymy od nowa
+    agent.znane = new Set(notes.filter((n) => n.zAgenta).map((n) => n.zAgenta));
+    if (agent.ostScena) agentSynchronizujKomentarze(agent.ostScena);
+  }
+}
+
+// Komentarze z mostka (obiekt „cad”) ↔ komentarze w viewerze
+function agentSynchronizujKomentarze(sc) {
+  const lista = ((sc && sc.comments) || []).filter((c) => c.objectId === 'cad');
+  const ids = new Set(lista.map((c) => c.id));
+  for (const n of notes.slice()) {                // agent usunął komentarz (np. „usuń komentarze”)
+    if (n.zAgenta && agent.wMostku.has(n.zAgenta) && !ids.has(n.zAgenta)) removeAnno(n, notes);
+  }
+  if (cadRoot && annoRoot) {
+    for (const c of lista) {
+      if (agent.znane.has(c.id) || notes.some((n) => n.zAgenta === c.id)) { agent.znane.add(c.id); continue; }
+      if (c.model && c.model !== modelName) continue;          // komentarz do innego modelu
+      const n = agentNowyKomentarz(c);
+      agent.znane.add(c.id);
+      say(`Agent dodał komentarz ${n.num}` + (n.part ? ` na „${n.part.name}”` : ''));
+      pulse(controllers.find(isMain) || controllers[0], 0.3, 40);
+    }
+  }
+  agent.wMostku = ids;
+  agentOdswiez();
+}
+
+// Komentarz od agenta: w punkcie, który wskazywałeś (anchor), na środku nazwanej części, albo nad modelem
+function agentNowyKomentarz(c) {
+  cadRoot.updateMatrixWorld(true);
+  annoRoot.updateMatrixWorld();
+  const p = c.part ? parts.find((x) => x.name === c.part) || parts.find((x) => x.name.toLowerCase() === String(c.part).toLowerCase()) : null;
+  const mesh = p ? p.mesh : null;
+  let a;
+  if (Array.isArray(c.anchor) && c.anchor.length === 3 && c.anchor.every(Number.isFinite)) a = new THREE.Vector3().fromArray(c.anchor);   // układ CAD, metry
+  else if (mesh) a = annoRoot.worldToLocal(new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3()));
+  else {
+    const b = ramkaModeluCad(), up = skladowaGory();
+    a = b.isEmpty() ? new THREE.Vector3() : b.getCenter(new THREE.Vector3());
+    if (!b.isEmpty()) a[up] = b.max[up];
+  }
+  const n = new Note(a, a, mesh ? partInfo(mesh) : (c.part ? { name: String(c.part) } : null));
+  n.text = String(c.text || '');
+  n.ustawAgenta(c.id);
+  if (c.ts) n.created = c.ts;
+  notes.push(n);
+  autoPlaceNote(n, annoRoot.localToWorld(a.clone()));
+  licznikZmian++;
+  return n;
+}
+
+function agentUsunKomentarz(note) {
+  if (agent.stan !== 'ok' || !note.zAgenta) return;
+  agent.klient.usunKomentarze({ commentId: note.zAgenta }).catch(() => {});
+}
+
+// Agent pokazuje plik (narzędzie show): model → do złożenia, obraz → zdjęcie w przestrzeni
+async function agentPokaz(d) {
+  if (!d || !d.url) return;
+  const rozsz = (s) => { const m = /\.([a-z0-9]{1,5})$/i.exec(String(s || '').split('?')[0]); return m ? m[1].toLowerCase() : ''; };
+  let adres = String(d.url);
+  try { adres = decodeURIComponent(adres); } catch { /* zostaw */ }
+  const ext = rozsz(adres) || rozsz(d.title);
+  let nazwa = String(d.title || adres.split('/').pop().split('?')[0] || 'plik').replace(/[\\/:*?"<>|]+/g, '_');
+  if (ext && rozsz(nazwa) !== ext) nazwa += '.' + ext;
+  const model = CONFIG.AGENT_MODELE.includes(ext), obraz = CONFIG.AGENT_OBRAZY.includes(ext);
+  if (!model && !obraz) { agentLog(`Agent pokazał „${nazwa}” — tego typu pliku viewer nie wyświetla (otwórz na PC)`); agentPokazHud(`Plik „${nazwa}” — otwórz go na PC`); return; }
+  try {
+    agent.status = `Pobieram „${nazwa}”…`; agentOdswiez();
+    const blob = await agent.klient.pobierz(d.url);
+    if (model) {
+      const ok = await loadBuffer(new Uint8Array(await blob.arrayBuffer()), nazwa, false, { dodaj: CONFIG.AGENT_DOLOZ_MODEL });
+      if (!ok) throw new Error('nie udało się wczytać modelu');
+      agentLog(`Pokazano model „${nazwa}”`);
+      agentZglosModel(false);
+    } else {
+      await wstawZdjecie(blob, nazwa);
+      agentLog(`Pokazano obraz „${nazwa}”`);
+    }
+    agent.status = '';
+    agentPokazHud(`Od agenta: ${nazwa}`);
+  } catch (e) { agent.status = ''; agentBlad(`Plik od agenta „${nazwa}”: ${e.message}`); }
+}
+
+// ---------- kontekst: którą część wskazujesz ----------
+function agentKontekstZTrafienia(hit) {
+  if (!hit || !hit.object || !annoRoot) return {};
+  annoRoot.updateMatrixWorld();
+  const p = hit.object.userData.part;
+  return { part: p ? p.name : null, anchor: annoRoot.worldToLocal(hit.point.clone()).toArray(), mesh: hit.object };
+}
+function agentKontekstWybranej() {
+  const m = selectedMeshes.find((x) => x.userData.part);
+  if (!m) return {};
+  return agentKontekstZTrafienia({ object: m, point: new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3()) });
+}
+// Gogle: promień prawej ręki → zaznaczona część → to, na co patrzysz
+function agentKontekstXR(zPromienia = true) {
+  if (zPromienia) {
+    const c = controllers.find((x) => isMain(x) && x.userData.inputSource);
+    if (c) {
+      raycaster.setFromXRController(c);
+      const hit = pickRay();
+      if (hit) return agentKontekstZTrafienia(hit);
+    }
+  }
+  const w = agentKontekstWybranej();
+  if (w.part) return w;
+  const cam = renderer.xr.getCamera();
+  raycaster.set(cam.getWorldPosition(new THREE.Vector3()), cam.getWorldDirection(new THREE.Vector3()));
+  return agentKontekstZTrafienia(pickRay());
+}
+function agentKontekst() {
+  if (!cadRoot) return {};
+  if (renderer.xr.isPresenting) return agentKontekstXR(true);
+  const k = agent.klikPC;
+  if (k && k.mesh.parent && selectedMeshes.includes(k.mesh)) return agentKontekstZTrafienia({ object: k.mesh, point: k.punkt });
+  return agentKontekstWybranej();
+}
+
+// ---------- rozmowa ----------
+async function agentMowStart(zrodlo = 'pc') {
+  if (agent.stan !== 'ok' || agent.nagrywa || agent.wysyla) return false;
+  if (agent.czytnik) agent.czytnik.stop();       // mówisz = agent przestaje czytać
+  agent.kontekst = agentKontekst();
+  agent.nagrywa = true; agent.mowZrodlo = zrodlo; agent.blad = '';
+  agentOdswiez();
+  try { await agentNagr().start(); }
+  catch (e) { agent.nagrywa = false; agentBlad('Mikrofon: ' + e.message); return false; }
+  if (!agent.nagrywa) agentNagr().anuluj();      // puszczone, zanim mikrofon ruszył
+  return true;
+}
+
+async function agentMowKoniec() {
+  if (!agent.nagrywa) return;
+  agent.nagrywa = false;
+  agentOdswiez();
+  const wav = await agentNagr().stop();
+  if (!wav) { agentPokazHud('Za krótko — trzymaj, mów, dopiero potem puść'); return; }
+  await agentWyslij({ wav });
+}
+
+// Pytanie (nagranie WAV albo tekst) + wskazana część + czekające zdjęcia
+async function agentWyslij({ wav, tekst }) {
+  if (agent.stan !== 'ok') { agentBlad('Agent niepołączony'); return false; }
+  const kont = wav ? (agent.kontekst || {}) : agentKontekst();
+  const zal = agent.zalaczniki.splice(0);
+  agent.wysyla = true; agent.blad = '';
+  agentPokazHud(wav ? 'Rozpoznaję mowę…' : 'Wysyłam…');
+  agentOdswiez();
+  try {
+    if (wav) {
+      const r = await agent.klient.wyslijGlos(wav, kont, zal);
+      if (!r.text) { agent.zalaczniki.unshift(...zal); agentPokazHud('Nic nie usłyszałem — spróbuj jeszcze raz'); return false; }
+      agent.ostPytanie = r.text;
+    } else {
+      await agent.klient.wyslijTekst(tekst, kont, zal);
+      agent.ostPytanie = tekst;
+    }
+    agent.ostOdp = '';
+    agentPokazHud('Ty: ' + agent.ostPytanie);
+    agentLog('Ty: ' + agent.ostPytanie + (kont.part ? `  [${kont.part}]` : '') + (zal.length ? `  (+${zal.length} zdj.)` : ''));
+    return true;
+  } catch (e) {
+    agent.zalaczniki.unshift(...zal);
+    agentBlad(e.status === 409 ? 'Agent jeszcze odpowiada na poprzednie pytanie — poczekaj albo „Przerwij”' : 'Nie wysłano: ' + e.message);
+    return false;
+  } finally { agent.wysyla = false; agentOdswiez(); }
+}
+
+// Zrzut ekranu → mostek; agent zobaczy go z następnym pytaniem
+async function agentDolaczZdjecie(blob) {
+  try {
+    const r = await agent.klient.dolaczZdjecie(blob);
+    agent.zalaczniki.push(r.id);
+    while (agent.zalaczniki.length > 4) agent.zalaczniki.shift();
+    agentLog(`Zrzut czeka na pytanie do agenta (${agent.zalaczniki.length})`);
+    agentPokazHud(`Zrzut dla agenta (${agent.zalaczniki.length}) — zapytaj o niego`);
+  } catch (e) { agentBlad('Zrzut do agenta: ' + e.message); }
+}
+
+function agentOtworzMikrofon() {                 // przy wejściu w gogle (kliknięcie = przeglądarka pozwala zapytać o mikrofon)
+  agentNagr().otworz().catch((e) => agentBlad('Mikrofon: ' + e.message));
+}
+
+// Lewy kontroler: gałka wciśnięta i trzymana = mówisz. Gdy trzymasz elementy gripem, gałka dalej grupuje.
+function agentGalka(c) {
+  if (agent.stan !== 'ok') return false;
+  if (!agent.nagrywa && controllers.some((o) => o.userData.held)) return false;
+  const u = c.userData, i = CONFIG.AGENT_MOW_PRZYCISK;
+  const gp = u.inputSource && u.inputSource.gamepad;
+  const teraz = !!(gp && gp.buttons[i] && gp.buttons[i].pressed);
+  const bylo = !!u.prev[i];
+  u.prev[i] = teraz;
+  if (teraz && !bylo) { agentMowStart('galka'); pulse(c, 0.4, 40); }
+  else if (!teraz && bylo && agent.nagrywa && agent.mowZrodlo === 'galka') { agentMowKoniec(); pulse(c, 0.25, 30); }
+  return true;
+}
+
+function akcjaAgenta(v) {
+  if (v === 'polacz') { if (agent.stan === 'ok' || agent.stan === 'przerwa') agentRozlacz(); else agentPolacz(true); }
+  else if (v === 'czytaj') {
+    settings.agent.czytaj = !settings.agent.czytaj; saveSettings();
+    if (settings.agent.czytaj) agentCzytnik().odblokuj(); else if (agent.czytnik) agent.czytnik.stop();
+    if (agent.stan === 'ok') agent.klient.czytajTutaj(settings.agent.czytaj).catch(() => {});
+    say(settings.agent.czytaj ? 'Odpowiedzi agenta czytane na głos tutaj' : 'Odpowiedzi agenta tylko na piśmie');
+  }
+  else if (v === 'zrzut') { settings.agent.zrzut = !settings.agent.zrzut; saveSettings(); say(settings.agent.zrzut ? 'Zrzut (A) idzie też do agenta' : 'Zrzut tylko do galerii / chmury'); }
+  else if (v === 'mow') { if (agent.nagrywa) agentMowKoniec(); else { agentCzytnik().odblokuj(); agentMowStart('panel'); } }
+  else if (v === 'stop') { if (agent.stan === 'ok') agent.klient.stop().catch(() => {}); if (agent.czytnik) agent.czytnik.stop(); }
+  else if (v === 'cisza') { if (agent.czytnik) agent.czytnik.stop(); }
+  else if (v === 'usunKom') {
+    const lista = notes.filter((n) => n.zAgenta);
+    for (const n of lista) { notes.splice(notes.indexOf(n), 1); n.root.removeFromParent(); }
+    if (lista.length) pushUndo({ type: 'remove', objs: lista, list: notes });
+    if (agent.stan === 'ok') agent.klient.usunKomentarze({ object: 'cad' }).catch(() => {});
+    say(lista.length ? `Usunięto komentarze agenta: ${lista.length} (B – cofnij w viewerze)` : 'Brak komentarzy agenta');
+  }
+  else if (v === 'bezZal') { agent.zalaczniki = []; say('Odrzucono zdjęcia dla agenta'); }
+  else if (v === 'zdjecia') { if (agent.zalaczniki.length) agentWyslij({ tekst: 'Co widzisz na tym zdjęciu z gogli?' }); }
+  else if (v.startsWith('k:')) { const d = v.slice(2); agent.kod = d === 'del' ? agent.kod.slice(0, -1) : (agent.kod + d).slice(0, 6); }
+  else if (v === 'paruj') agentParuj(agent.kod);
+  agentOdswiez();
+}
+
+// Strona „Agent” w panelu gogli
+function layoutAgenta(card, row, info, IN0, IN1) {
+  const ok = agent.stan === 'ok';
+  card(112, 262, 'Agent na PC — ' + agentTekstStanu());
+  const kolor = ok ? '#8be28b' : agent.stan === 'laczy' || agent.stan === 'przerwa' ? '#ffb15c' : '#ff8a80';
+  const opis = agent.blad || (ok ? (agent.status || (agent.busy ? 'Agent myśli…' : 'Gotowy — trzymaj lewą gałkę i mów'))
+    : agentZMostka() ? 'Połącz się z mostkiem na PC' : 'Otwórz viewer z mostka: https://IP-PC:8787/cad/');
+  info(150, zawinWiersze(opis, 60, 1)[0], 40, 'left', agent.blad ? '#ff8a80' : kolor);
+  info(192, ok ? `Zdjęcia czekające na pytanie: ${agent.zalaczniki.length} · komentarze agenta: ${notes.filter((n) => n.zAgenta).length}`
+              : 'Mostek: Voice Bridge z opcją Quest (port 8787)', 40, 'left', '#9aa0a6');
+  row(244, 112, [{ id: 'ag:polacz', text: ok || agent.stan === 'przerwa' ? 'Rozłącz' : 'Połącz', icon: 'agent', active: ok, flex: 1.2 },
+                 { id: 'ag:czytaj', text: 'Czytaj na głos: ' + (settings.agent.czytaj ? 'TAK' : 'NIE'), active: settings.agent.czytaj, flex: 1.4 },
+                 { id: 'ag:zrzut', text: 'Zrzut A do agenta: ' + (settings.agent.zrzut ? 'TAK' : 'NIE'), active: settings.agent.zrzut, flex: 1.4 }], IN0, IN1);
+  if (agent.stan === 'token') {
+    card(388, 560, 'Parowanie — 6 cyfr z okna mostka na PC');
+    info(428, 'Kod:  ' + agent.kod.padEnd(6, '·').split('').join(' '), 60, 'center', '#ffffff');
+    const k = (y, cyfry, extra = []) => row(y, 100, [...cyfry.split('').map((d) => ({ id: 'ag:k:' + d, text: d })), ...extra], IN0, IN1);
+    k(500, '123'); k(610, '456'); k(720, '789');
+    k(830, '0', [{ id: 'ag:k:del', text: '⌫' }, { id: 'ag:paruj', text: 'Sparuj', active: true, disabled: agent.kod.length !== 6 }]);
+    return;
+  }
+  card(388, 236, 'Rozmowa');
+  row(428, 112, [{ id: 'ag:mow', text: agent.nagrywa ? 'Stop — wyślij' : 'Mów (albo trzymaj lewą gałkę)', icon: 'mikrofon', active: agent.nagrywa, disabled: !ok || agent.wysyla, flex: 2 },
+                 { id: 'ag:stop', text: 'Przerwij', icon: 'anuluj', disabled: !ok || !agent.busy },
+                 { id: 'ag:cisza', text: 'Ucisz', disabled: !agent.mowi }], IN0, IN1);
+  row(548, 64, [{ id: 'ag:zdjecia', text: `Wyślij zdjęcia bez pytania (${agent.zalaczniki.length})`, icon: 'zrzut', disabled: !ok || !agent.zalaczniki.length || agent.wysyla, flex: 2 },
+                { id: 'ag:bezZal', text: 'Odrzuć zdjęcia', icon: 'usun', disabled: !agent.zalaczniki.length }], IN0, IN1);
+  card(638, 330, 'Ostatnio');
+  const ty = zawinWiersze(agent.ostPytanie ? 'Ty: ' + agent.ostPytanie : 'Ty: —', 58, 2);
+  ty.forEach((t, i) => info(678 + i * 40, t, 40, 'left', '#ffb15c'));
+  const od = zawinWiersze(agent.ostOdp ? 'Agent: ' + agent.ostOdp : (agent.busy ? 'Agent: myśli…' : 'Agent: —'), 58, 4);
+  od.forEach((t, i) => info(770 + i * 40, t, 40, 'left', '#ffffff'));
+  const ile = notes.filter((n) => n.zAgenta).length;
+  card(982, 140, `Komentarze agenta (niebieskie): ${ile}`);
+  row(1022, 90, [{ id: 'ag:usunKom', text: 'Usuń komentarze agenta', icon: 'usun', disabled: !ile }], IN0, IN1);
+}
+
+// ---------- napis przed oczami w goglach (odpowiedź, „Słucham…”, poziom głosu) ----------
+function agentPokazHud(t) { agent.hudTekst = String(t || ''); agent.hudT = CONFIG.AGENT_HUD_S; }
+
+function aktualizujAgentaHud(dt) {
+  if (agent.hudT > 0 && !agent.nagrywa && !agent.wysyla) agent.hudT -= dt;
+  const pokaz = renderer.xr.isPresenting && (agent.nagrywa || agent.wysyla || agent.hudT > 0);
+  if (!agent.hud) {
+    if (!pokaz) return;
+    agent.hud = makeTextSprite(1024, 300);
+    agent.hud.sprite.position.set(0, -0.17, -0.7);
+    agent.hud.sprite.scale.set(0.42, 0.42 * 300 / 1024, 1);
+    camera.add(agent.hud.sprite);
+  }
+  agent.hud.sprite.visible = pokaz;
+  if (!pokaz) return;
+  const tekst = agent.nagrywa ? 'Słucham… (puść gałkę = wyślij)' : agent.hudTekst;
+  const poz = agent.nagrywa ? Math.round(agent.poziom * 20) : -1;
+  const syg = tekst + '|' + poz + '|' + agent.busy;
+  if (syg === agent.hudSyg) return;
+  agent.hudSyg = syg;
+  const { canvas } = agent.hud, W = canvas.width, H = canvas.height, ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(16,20,26,0.9)';
+  ctx.beginPath(); ctx.roundRect(6, 6, W - 12, H - 12, 28); ctx.fill();
+  ctx.lineWidth = 6; ctx.strokeStyle = agent.nagrywa ? '#ff5a5a' : CONFIG.AGENT_NOTE_KOLOR; ctx.stroke();
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = agent.nagrywa ? '#ff8a80' : CONFIG.AGENT_NOTE_KOLOR; ctx.font = '700 30px system-ui, sans-serif';
+  ctx.fillText(agent.nagrywa ? '● AGENT — mówisz' : agent.busy ? 'AGENT — myśli…' : 'AGENT', 34, 44);
+  ctx.fillStyle = '#ffffff'; ctx.font = '600 36px system-ui, sans-serif';
+  const wiersze = wrapText(ctx, tekst, W - 68);
+  const max = agent.nagrywa ? 3 : 5;
+  wiersze.slice(0, max).forEach((w, i) => ctx.fillText(i === max - 1 && wiersze.length > max ? w.slice(0, -1) + '…' : w, 34, 94 + i * 44));
+  if (agent.nagrywa) {                           // pasek poziomu głosu
+    ctx.fillStyle = '#333a44'; ctx.fillRect(34, H - 52, W - 68, 22);
+    ctx.fillStyle = '#ff5a5a'; ctx.fillRect(34, H - 52, (W - 68) * Math.min(1, agent.poziom), 22);
+  }
+  agent.hud.tex.needsUpdate = true;
+}
+
+// ---------- panel na PC ----------
+function podepnijAgentaPC() {
+  if (!ui.agBox) return;
+  const wyslijZPola = async () => {
+    const t = ui.agTekst.value.trim();
+    if (!t) return;
+    agentCzytnik().odblokuj();
+    if (await agentWyslij({ tekst: t })) ui.agTekst.value = '';
+  };
+  ui.agPolacz.onclick = () => akcjaAgenta('polacz');
+  ui.agParuj.onclick = () => agentParuj(ui.agKod.value);
+  ui.agKod.addEventListener('keydown', (e) => { if (e.key === 'Enter') agentParuj(ui.agKod.value); });
+  ui.agTekst.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); wyslijZPola(); } });
+  ui.agWyslij.onclick = wyslijZPola;
+  ui.agMow.addEventListener('pointerdown', (e) => { e.preventDefault(); agentCzytnik().odblokuj(); agentMowStart('pc'); });
+  const pusc = () => { if (agent.nagrywa && agent.mowZrodlo === 'pc') agentMowKoniec(); };
+  ui.agMow.addEventListener('pointerup', pusc);
+  ui.agMow.addEventListener('pointerleave', pusc);
+  ui.agStop.onclick = () => akcjaAgenta('stop');
+  ui.agCisza.onclick = () => akcjaAgenta('cisza');
+  ui.agCzytaj.onchange = () => { if (ui.agCzytaj.checked !== settings.agent.czytaj) akcjaAgenta('czytaj'); };
+  ui.agZrzut.onchange = () => { if (ui.agZrzut.checked !== settings.agent.zrzut) akcjaAgenta('zrzut'); };
+  ui.agUsunKom.onclick = () => akcjaAgenta('usunKom');
+}
+
+function agentOdswiez() {
+  if (!ui.agBox) return;
+  const ok = agent.stan === 'ok';
+  ui.agStan.textContent = '(' + agentTekstStanu() + ')';
+  ui.agStan.style.color = ok ? '#8be28b' : agent.stan === 'brak' ? '' : '#ffb15c';
+  // sam otwiera się, gdy trzeba sparować albo gdy właśnie się połączył
+  if (!renderer.xr.isPresenting && ((agent.stan === 'token' && agent.stanPC !== 'token') || (ok && agent.stanPC === 'laczy'))) ui.agBox.open = true;
+  agent.stanPC = agent.stan;
+  ui.agPolacz.textContent = ok || agent.stan === 'przerwa' ? 'Rozłącz' : 'Połącz';
+  ui.agKod.style.display = ui.agParuj.style.display = agent.stan === 'token' ? '' : 'none';
+  ui.agWyslij.disabled = !ok || agent.wysyla;
+  ui.agMow.disabled = !ok;
+  ui.agMow.classList.toggle('primary', agent.nagrywa);
+  ui.agMow.textContent = agent.nagrywa ? '🎙 Puść = wyślij' : '🎙 Trzymaj i mów';
+  ui.agStop.disabled = !ok || !agent.busy;
+  ui.agCisza.disabled = !agent.mowi;
+  ui.agUsunKom.disabled = !notes.some((n) => n.zAgenta);
+  ui.agCzytaj.checked = settings.agent.czytaj;
+  ui.agZrzut.checked = settings.agent.zrzut;
+  const linie = [];
+  if (agent.blad) linie.push(`<div style="color:#ff8a80">${escapeHtml(agent.blad)}</div>`);
+  if (agent.status) linie.push(`<div style="color:#ffb15c">${escapeHtml(agent.status)}</div>`);
+  if (agent.zalaczniki.length) linie.push(`<div>Zdjęcia czekające na pytanie: ${agent.zalaczniki.length}</div>`);
+  for (const l of agent.log.slice(-8).reverse()) linie.push(`<div>${escapeHtml(l)}</div>`);
+  ui.agLog.innerHTML = linie.join('');
 }
 
 function exposeDebug() {                      // do testów automatycznych i diagnostyki
@@ -7171,6 +7781,7 @@ function exposeDebug() {                      // do testów automatycznych i dia
     get projektPlik() { return projektPlik; }, get szkZapis() { return szkZapis; }, get licznikZmian() { return licznikZmian; }, get zmianyZapisane() { return zmianyZapisane; },
     paintMeshes, setGhost, wstawMontaz, get lastFile() { return lastFile; }, get rozstrzelF() { return rozstrzel.f; },
     Stroke, Measure, Kartka, get annoRoot() { return annoRoot; }, get placementMode() { return placementMode; },
+    agent, akcjaAgenta, agentPolacz, agentRozlacz, agentWyslij, agentMowStart, agentMowKoniec, agentZglosModel, agentKontekst, agentPokaz, AGENT,
   };
 }
 
@@ -7195,6 +7806,7 @@ function tick() {
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) toast.sprite.visible = false; }
   aktualizujBlysk(dt);
   aktualizujHologram(dt);
+  aktualizujAgentaHud(dt);
   updateHighlights();
   updateSection();
   updateMeasureLabels();
