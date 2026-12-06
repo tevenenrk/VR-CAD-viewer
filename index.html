@@ -7362,6 +7362,7 @@ async function agentPolacz(zKlikniecia) {
       if (d.role === 'user') agent.ostPytanie = t;          // także pytania zadane z PC albo telefonu
       else if (d.role === 'assistant') {
         const czysty = bezMarkdown(t);
+        if (czysty === agent.ostOdp) return;          // mostek czasem przysyła tę samą odpowiedź drugi raz
         agent.ostOdp = czysty; agent.status = '';
         agentPokazHud(czysty);
         agentLog('Agent: ' + czysty);
@@ -7555,7 +7556,7 @@ async function agentWyslij({ wav, tekst }) {
   if (agent.stan !== 'ok') { agentBlad('Agent niepołączony'); return false; }
   const kont = wav ? (agent.kontekst || {}) : agentKontekst();
   const zal = agent.zalaczniki.splice(0);
-  agent.wysyla = true; agent.blad = '';
+  agent.wysyla = true; agent.blad = ''; agent.ostOdp = '';   // czyścić PRZED wysłaniem: szybka odpowiedź może przyjść, zanim wróci to zapytanie
   agentPokazHud(wav ? 'Rozpoznaję mowę…' : 'Wysyłam…');
   agentOdswiez();
   try {
@@ -7567,8 +7568,7 @@ async function agentWyslij({ wav, tekst }) {
       await agent.klient.wyslijTekst(tekst, kont, zal);
       agent.ostPytanie = tekst;
     }
-    agent.ostOdp = '';
-    agentPokazHud('Ty: ' + agent.ostPytanie);
+    if (!agent.ostOdp) agentPokazHud('Ty: ' + agent.ostPytanie);
     agentLog('Ty: ' + agent.ostPytanie + (kont.part ? `  [${kont.part}]` : '') + (zal.length ? `  (+${zal.length} zdj.)` : ''));
     return true;
   } catch (e) {

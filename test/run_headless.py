@@ -51,7 +51,7 @@ src = src.replace("https://cdn.jsdelivr.net/npm/three@0.187.0/", f"http://localh
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/occt-import-js@[\d.]+/", f"http://localhost:{PORT}/node_modules/occt-import-js/", src)
 src = re.sub(r"https://cdn\.jsdelivr\.net/npm/three-mesh-bvh@[\d.]+/", f"http://localhost:{PORT}/node_modules/three-mesh-bvh/", src)
 src = src.replace("import('./szkicownik/", "import('../szkicownik/")   # kopia strony leży w test/
-src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'").replace("from './montaz.js'", "from '../montaz.js'")
+src = src.replace("from './ikony.js'", "from '../ikony.js'").replace("from './tla.js'", "from '../tla.js'").replace("from './panele3d.js'", "from '../panele3d.js'").replace("from './manekin.js'", "from '../manekin.js'").replace("from './kartka.js'", "from '../kartka.js'").replace("from './montaz.js'", "from '../montaz.js'").replace("from './agent.js'", "from '../agent.js'")
 (OUT / "index_local.html").write_text(src, encoding="utf-8")
 
 IWER_JS = (ROOT / "node_modules" / "iwer" / "build" / "iwer.min.js").read_text(encoding="utf-8")
@@ -2860,13 +2860,269 @@ def test_projekt_szkicownik(browser):
     check("projekt + Szkicownik: brak błędów w konsoli", not errors, "; ".join(errors[:5]))
 
 # ---------------------------------------------------------------------------
+# CZĘŚĆ 13: agent na PC — prawdziwy mostek Voice Bridge (kopia z łatką z most/) + atrapy Claude'a i Gemini.
+# Mostka nie ma w repozytorium (to osobny program Roberta): ścieżka w zmiennej VOICE_BRIDGE_DIR, bez niej część jest pomijana.
+import http.server, shutil, socket, tempfile, threading, urllib.request, zlib
+
+def wolny_port():
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+
+class GeminiMock:
+    """Udaje Gemini: mowa → tekst (self.stt), tekst → mowa (cisza PCM), przeróbka odpowiedzi na wypowiedź."""
+    def __init__(self):
+        self.stt = "dodaj komentarz do tej części"
+        self.ile_stt = 0; self.ile_tts = 0; self.ost_wav = b""
+        mock = self
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+                parts = body.get("contents", [{}])[0].get("parts", [])
+                if "AUDIO" in (body.get("generationConfig") or {}).get("responseModalities", []):
+                    mock.ile_tts += 1
+                    out = {"inlineData": {"mimeType": "audio/L16;codec=pcm;rate=24000", "data": base64.b64encode(bytes(4800)).decode()}}
+                elif any("inlineData" in p for p in parts):
+                    mock.ile_stt += 1
+                    mock.ost_wav = base64.b64decode(next(p for p in parts if "inlineData" in p)["inlineData"]["data"])
+                    out = {"text": mock.stt}
+                else:
+                    tekst = " ".join(p.get("text", "") for p in parts)
+                    out = {"text": tekst.split("--- ODPOWIEDŹ AGENTA ---")[-1].strip()[:200] or "działa"}
+                dane = json.dumps({"candidates": [{"content": {"parts": [out]}}]}).encode()
+                self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(dane))); self.end_headers()
+                self.wfile.write(dane)
+        self.port = wolny_port()
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+    def stop(self): self.srv.shutdown()
+
+def png_test(path, w=64, h=48):
+    """Mały obraz PNG (szkic od agenta) bez dodatkowych bibliotek."""
+    raw = b"".join(b"\x00" + bytes([200, 60 + y * 3, 40]) * w for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+def przygotuj_mostek(zrodlo, cel):
+    """Kopia mostka + łatka z most/ + lib/cad.js (oryginał Roberta zostaje nietknięty)."""
+    shutil.copytree(zrodlo, cel, ignore=shutil.ignore_patterns("data", "certs", "config.json", "node_modules", ".git", "*.log"))
+    subprocess.run(["git", "apply", "--whitespace=nowarn", str(ROOT / "most" / "voice-bridge-cad.patch")], cwd=cel, check=True)
+    shutil.copy(ROOT / "most" / "voice-bridge" / "lib" / "cad.js", cel / "lib" / "cad.js")
+    atrapa = ROOT / "test" / "atrapa_claude.mjs"
+    if os.name == "nt":
+        w = cel / "atrapa_claude.cmd"; w.write_text(f'@node "{atrapa}" %*\r\n', encoding="utf-8")
+    else:
+        w = cel / "atrapa_claude.sh"; w.write_text(f'#!/bin/sh\nexec node "{atrapa}" "$@"\n', encoding="utf-8"); w.chmod(0o755)
+    return w
+
+def trasy_cdn(ctx):
+    """Biblioteki z CDN → node_modules (test bez internetu); reszta normalnie."""
+    mapy = [("/npm/three@0.187.0/", "three"), ("/npm/occt-import-js@0.0.23/", "occt-import-js"), ("/npm/three-mesh-bvh@0.9.16/", "three-mesh-bvh")]
+    typy = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json"}
+    def obsluz(route):
+        u = urllib.parse.urlparse(route.request.url).path
+        for pref, folder in mapy:
+            if u.startswith(pref):
+                f = ROOT / "node_modules" / folder / u[len(pref):]
+                if f.is_file():
+                    return route.fulfill(status=200, body=f.read_bytes(), headers={"content-type": typy.get(f.suffix, "application/octet-stream"), **CORS})
+        return route.continue_()
+    ctx.route("https://cdn.jsdelivr.net/**", obsluz)
+
+def test_agent(browser):
+    print("\n=== CZĘŚĆ 13: AGENT NA PC (Voice Bridge + atrapy Claude i Gemini) ===")
+    vb = os.environ.get("VOICE_BRIDGE_DIR", "")
+    if not vb or not (pathlib.Path(vb) / "server.js").is_file():
+        print("  POMINIĘTE — ustaw VOICE_BRIDGE_DIR = folder voice-bridge (z server.js), żeby sprawdzić agenta")
+        return
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="cadvr_agent_"))
+    gem = GeminiMock()
+    most = None
+    try:
+        cel = tmp / "voice-bridge"
+        wrapper = przygotuj_mostek(pathlib.Path(vb), cel)
+        (tmp / "projekt").mkdir()
+        stl = tmp / "projekt" / "wspornik_od_agenta.stl"; zapisz_stl_szescian(stl, a=40.0, off=(0.0, 0.0, 300.0))
+        szkic = tmp / "projekt" / "szkic.png"; png_test(szkic)
+        log_atrapy = tmp / "atrapa.log"
+        HTTP, HTTPS, TOKEN = wolny_port(), wolny_port(), "testtoken1"
+        (cel / "config.json").write_text(json.dumps({
+            "port": HTTP, "token": TOKEN, "geminiApiKey": "atrapa", "projectDir": str(tmp / "projekt"), "sessionsRoot": str(tmp),
+            "contextMode": "new", "claudeCommand": str(wrapper), "cadViewerDir": str(ROOT), "phone": {"enabled": True, "httpsPort": HTTPS},
+        }), encoding="utf-8")
+        env = {**os.environ, "GEMINI_API_BASE": f"http://127.0.0.1:{gem.port}/v1beta/models", "ATRAPA_PORT": str(HTTP), "ATRAPA_TOKEN": TOKEN,
+               "ATRAPA_LOG": str(log_atrapy), "ATRAPA_STL": str(stl), "ATRAPA_JPG": str(szkic), "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+        log_mostka = tmp / "mostek.log"
+        most = subprocess.Popen(["node", "server.js"], cwd=cel, env=env, stdout=open(log_mostka, "w", encoding="utf-8"), stderr=subprocess.STDOUT)
+        kod = None
+        for _ in range(150):
+            m = re.search(r"KOD PAROWANIA:\s+(\d{6})", log_mostka.read_text(encoding="utf-8", errors="replace"))
+            if m: kod = m.group(1); break
+            time.sleep(0.2)
+        tekst_logu = log_mostka.read_text(encoding="utf-8", errors="replace")
+        check("mostek wystartował z HTTPS dla gogli i widzi viewer (/cad/)", kod and "[CAD VR Viewer] w goglach" in tekst_logu, tekst_logu[-600:].replace("\n", " | "))
+        if not kod: return
+
+        def api(sciezka, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{HTTP}{sciezka}", data=None if body is None else json.dumps(body).encode(),
+                                         headers={"x-token": TOKEN, "content-type": "application/json"})
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as r: return json.loads(r.read())
+        def atrapa():
+            return [json.loads(l) for l in log_atrapy.read_text(encoding="utf-8").splitlines()] if log_atrapy.exists() else []
+
+        # /cad/ nie oddaje niczego poza plikami programu
+        ssl_ctx = __import__("ssl")._create_unverified_context()
+        def kod_http(sciezka):
+            try:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ssl_ctx)).open(f"https://127.0.0.1:{HTTPS}{sciezka}", timeout=10) as r: return r.status
+            except urllib.error.HTTPError as e: return e.code
+        kody = {s: kod_http(s) for s in ("/cad/", "/cad/agent.js", "/cad/test/test_zlozenie.step", "/cad/.git/config", "/cad/../server.js", "/cad/CLAUDE.md")}
+        check("mostek /cad/: viewer i moduły tak; pliki CAD, .git, dokumenty i wyjście z folderu — nie",
+              kody["/cad/"] == 200 and kody["/cad/agent.js"] == 200 and all(kody[k] in (403, 404) for k in list(kody)[2:]), str(kody))
+
+        errors = []
+        origin = f"https://127.0.0.1:{HTTPS}"
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True)
+        ctx.add_init_script(script=IWER_INIT)
+        ctx.grant_permissions(["microphone"], origin=origin)
+        trasy_cdn(ctx)
+        page = ctx.new_page()
+        watch(page, errors)
+        page.goto(origin + "/cad/")
+        page.wait_for_function("window.__viewer && window.__viewer.agent.stan === 'token'", timeout=30000)
+        check("viewer z mostka: sam pyta o parowanie (okienko Agent otwarte)", page.is_visible("#agKod"))
+        page.fill("#agKod", kod)
+        page.click("#agParuj")
+        page.wait_for_function("window.__viewer.agent.stan === 'ok'", timeout=20000)
+        check("parowanie kodem z okna mostka → połączono", True)
+        E = lambda js: page.evaluate(f"(async () => {{ const V = window.__viewer, T = window.T; {js} }})()")
+
+        page.set_input_files("#fileInput", str(STEP))
+        wait_loaded(page)
+        page.select_option("#upAxis", "Z")
+        for _ in range(50):
+            sc = api("/api/scene")
+            if sc.get("cad") and sc["cad"]["parts"] > 0: break
+            time.sleep(0.2)
+        n_cz = E("return V.parts.length;")
+        check("viewer zgłasza mostkowi model i części (obiekt „cad”)", sc.get("cad") and sc["cad"]["parts"] == n_cz and sc["cad"]["name"] == "test_zlozenie", str(sc.get("cad")))
+
+        czekaj = lambda: page.wait_for_function("!window.__viewer.agent.busy && !window.__viewer.agent.wysyla", timeout=30000)
+        def zapytaj(t):
+            page.fill("#agTekst", t); page.click("#agWyslij")
+            page.wait_for_function(f"window.__viewer.agent.ostPytanie === {json.dumps(t)}", timeout=20000)
+            time.sleep(0.3); czekaj()
+
+        # PC: zaznaczona część + pytanie tekstem → komentarz agenta na tej części
+        E("V.selectObject(V.parts.find(p => p.name === 'Slup').mesh);")
+        zapytaj("dodaj komentarz do tej części")
+        page.wait_for_function("window.__viewer.notes.filter(n => n.zAgenta).length === 1", timeout=20000)
+        r = E("""const n = V.notes.find(n => n.zAgenta); V.cadRoot.updateMatrixWorld(true);
+                 const c = V.annoRoot.worldToLocal(new V.THREE.Box3().setFromObject(V.parts.find(p => p.name === 'Slup').mesh).getCenter(new V.THREE.Vector3()));
+                 return { cz: n.part && n.part.name, t: n.text, d: n.anchor.distanceTo(c), kol: n.shaft.material.color.getHexString() };""")
+        a = atrapa()[-1]
+        check("Claude dostaje kontekst z viewera: model, lista części, wskazana część", "Otwarty model CAD „test_zlozenie”" in a["tekst"] and "wskazywał część „Slup”" in a["tekst"]
+              and "Plyta_bazowa" in a["tekst"], a["tekst"][:300])
+        check("komentarz agenta na wskazanej części (punkt = środek słupa, niebieska strzałka)",
+              r["cz"] == "Slup" and r["t"] == "Sprawdzić luz" and r["d"] < 1e-6 and r["kol"] == CONFIG_AGENT_KOLOR, str(r))
+
+        zapytaj("dodaj komentarz na wspornik")
+        page.wait_for_function("window.__viewer.notes.filter(n => n.zAgenta).length === 2", timeout=20000)
+        r = E("const n = V.notes.filter(n => n.zAgenta)[1]; return { cz: n.part && n.part.name, t: n.text };")
+        check("agent nazwał inną część → komentarz na niej (Wspornik_L)", r == {"cz": "Wspornik_L", "t": "Wspornik: sprawdzić spoinę"}, str(r))
+
+        zapytaj("pokaż model wspornika")
+        page.wait_for_function(f"window.__viewer.parts.length === {n_cz + 1}", timeout=30000)
+        r = E("return { p: V.pliki.map(f => f.nazwa), ost: V.parts.at(-1).name };")
+        check("model od agenta (STL) dołożony do złożenia", r["p"][-1] == "wspornik_od_agenta.stl" and len(r["p"]) == 2, str(r))
+        zapytaj("pokaż zdjęcie szkicu")
+        page.wait_for_function("window.__viewer.zdjecia.length === 1", timeout=20000)
+        check("obraz od agenta = zdjęcie w przestrzeni", True)
+
+        r = E("const s = await V.stanProjektu(); return s.json.komentarze.lista.filter(x => x.agent).length;")
+        check("projekt .cadvr pamięta komentarze agenta", r == 2, str(r))
+        page.click("#agUsunKom")
+        page.wait_for_function("window.__viewer.notes.filter(n => n.zAgenta).length === 0", timeout=10000)
+        for _ in range(25):
+            if not [c for c in api("/api/scene")["comments"] if c["objectId"] == "cad"]: break
+            time.sleep(0.2)
+        check("„Usuń komentarze agenta” czyści viewer i mostek", not [c for c in api("/api/scene")["comments"] if c["objectId"] == "cad"])
+
+        # GOGLE: lewa gałka trzymana = mówisz, prawa ręka wskazuje część
+        page.click("#btnVR")
+        page.wait_for_function("window.__viewer.renderer.xr.isPresenting", timeout=20000)
+        page.evaluate(HELPERS)
+        page.wait_for_function("window.__viewer.controllers.filter(c => c.userData.inputSource).length === 2", timeout=10000)
+        E("""T.pose('right', [0.3, 1.2, -0.3]); await T.frames(5);
+             const p = T.ctrl('right').getWorldPosition(new V.THREE.Vector3()); T.off.set(p.x - 0.3, p.y - 1.2, p.z + 0.3);
+             T.pose('left', [-0.25, 1.1, -0.25]); await T.frames(5);""")
+        page.wait_for_function("window.__viewer.agent.mowiacy", timeout=10000)
+        check("w goglach odpowiedzi czyta przeglądarka gogli (mostek przekazał głos)", True)
+        png = E("await T.palClick('page:agent'); await T.frames(3); return V.pal.canvas.toDataURL('image/png');")
+        (OUT / "panel_agent.png").write_bytes(base64.b64decode(png.split(",")[1]))
+        check("panel gogli: zakładka Agent", E("return V.pal.page;") == "agent")
+
+        gem.stt = "dodaj komentarz w tym miejscu"
+        gr0 = E("return V.grupyCzesci.length;")
+        r = E("""V.paletteAction('tool:wskaz'); await T.frames(2);
+                 const p = T.centerOf('Slup'), e = [p.x + 0.05, p.y + 0.35, p.z + 0.1];
+                 T.pose('right', e, p.toArray()); await T.frames(4);
+                 const hit = V.pick(new V.THREE.Vector3(...e), p.clone().sub(new V.THREE.Vector3(...e)));
+                 V.annoRoot.updateMatrixWorld();
+                 const cel = hit ? V.annoRoot.worldToLocal(hit.point.clone()).toArray() : null;
+                 T.btn('left', 'thumbstick', 1); await T.frames(3);
+                 const nagrywa = V.agent.nagrywa;
+                 await new Promise(r => setTimeout(r, 1200));
+                 T.btn('left', 'thumbstick', 0); await T.frames(3);
+                 return { cel, nagrywa, obiekt: hit && hit.object.name };""")
+        check("lewa gałka trzymana = nagrywanie", r["nagrywa"], str(r))
+        page.wait_for_function("window.__viewer.notes.filter(n => n.zAgenta).length === 1", timeout=30000)
+        r2 = E("const n = V.notes.find(n => n.zAgenta); return { a: n.anchor.toArray(), cz: n.part && n.part.name };")
+        d = sum((x - y) ** 2 for x, y in zip(r2["a"], r["cel"])) ** 0.5 if r["cel"] else 1
+        check("głos z gogli → komentarz w punkcie wskazanym prawą ręką (< 2 mm)", r2["cz"] == r["obiekt"] == "Slup" and d < 0.002, f"{r2} d={d*1000:.2f} mm")
+        wav = gem.ost_wav
+        check("nagranie = WAV 16 kHz do rozpoznania mowy (Gemini)", wav[:4] == b"RIFF" and struct.unpack("<I", wav[24:28])[0] == 16000, f"{len(wav)} B")
+        check("gałka przy mówieniu nie grupuje części", E("return V.grupyCzesci.length;") == gr0)
+        check("pytanie z gogli ma wskazaną część w kontekście", "wskazywał część „Slup”" in atrapa()[-1]["tekst"])
+
+        E("await T.click('right', 'a-button');")
+        page.wait_for_function("window.__viewer.agent.zalaczniki.length === 1", timeout=20000)
+        check("zrzut (A) czeka w rozmowie jako zdjęcie dla agenta", True)
+        czekaj()                                  # poprzednia odpowiedź skończona (mostek przyjmuje jedno polecenie naraz)
+        hv = E("return await T.palClick('ag:zdjecia');")
+        try: page.wait_for_function("window.__viewer.agent.ostOdp.includes('Widzę')", timeout=30000)
+        except Exception:
+            print("  [stan agenta]", hv, E("const a = V.agent; return { blad: a.blad, log: a.log, zal: a.zalaczniki, busy: a.busy, ost: a.ostOdp, page: V.pal.page };"))
+            raise
+        a = atrapa()[-1]
+        check("agent dostaje zrzut z gogli jako obraz", a["zdjec"] == 1 and "--input-format" in a["args"], str({k: a[k] for k in ("zdjec", "args")}))
+        for _ in range(50):
+            if gem.ile_tts: break
+            time.sleep(0.2)
+        check("odpowiedź czytana na głos (TTS przez mostek)", gem.ile_tts > 0, f"tts={gem.ile_tts}")
+        E("await T.frames(3);")
+        page.screenshot(path=str(OUT / "screenshot_agent.png"))
+        E("await V.renderer.xr.getSession().end(); await new Promise(r => setTimeout(r, 300));")
+        page.close(); ctx.close()
+        bledy = [e for e in errors if "401" not in e and "ScriptProcessorNode" not in e]
+        check("agent: brak błędów w konsoli", not bledy, "; ".join(bledy[:5]))
+    finally:
+        if most:
+            most.terminate()
+            try: most.wait(5)
+            except Exception: most.kill()
+        gem.stop()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+CONFIG_AGENT_KOLOR = "4fc3ff"
+
+# ---------------------------------------------------------------------------
 server = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT)], cwd=ROOT,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=CHROME_ARGS)
-        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_montaz, test_pakiet, test_projekt, test_projekt_szkicownik, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr)
+        wszystkie = (test_pc, test_xr, test_xr_menu, test_manekin, test_szkic2d, test_montaz, test_pakiet, test_projekt, test_projekt_szkicownik, test_szkicownik_browser, test_szkicownik_pc, test_szkicownik_vr, test_agent)
         tylko = os.environ.get("TYLKO", "")      # np. TYLKO=test_xr — tylko wybrane części testu
         for t in [t for t in wszystkie if not tylko or t.__name__ in tylko.split(",")]:
             try:
